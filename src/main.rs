@@ -15,7 +15,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 
 const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local.";
@@ -348,11 +348,31 @@ fn wait_awake(dev: &SpotifyDevice, wait: Duration) -> Result<String, String> {
 }
 
 /// Wake up a PS5 in rest mode through Spotify Connect.
+///
+/// Without a command, run wake-console (its options are accepted as well).
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version, about, args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+
+    /// Options of the default command, wake-console.
+    #[command(flatten)]
+    wake: WakeArgs,
+}
+
+#[derive(Args)]
+struct WakeArgs {
+    /// How long to browse the network, in seconds.
+    #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
+    timeout: f64,
+    /// Console to wake: hostname, instance name or IP address.
+    /// Optional when a single console in rest mode is found.
+    #[arg(short, long, value_name = "NAME|IP")]
+    console: Option<String>,
+    /// How long to wait for the console to leave rest mode, in seconds.
+    #[arg(short, long, default_value_t = DEFAULT_WAKE_WAIT.as_secs_f64(), value_parser = parse_secs)]
+    wait: f64,
 }
 
 #[derive(Subcommand)]
@@ -363,19 +383,8 @@ enum Command {
         #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
         timeout: f64,
     },
-    /// Wake up a PS5 console in rest mode.
-    WakeConsole {
-        /// How long to browse the network, in seconds.
-        #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
-        timeout: f64,
-        /// Console to wake: hostname, instance name or IP address.
-        /// Optional when a single console in rest mode is found.
-        #[arg(short, long, value_name = "NAME|IP")]
-        console: Option<String>,
-        /// How long to wait for the console to leave rest mode, in seconds.
-        #[arg(short, long, default_value_t = DEFAULT_WAKE_WAIT.as_secs_f64(), value_parser = parse_secs)]
-        wait: f64,
-    },
+    /// Wake up a PS5 console in rest mode (default command).
+    WakeConsole(WakeArgs),
 }
 
 /// Longest duration accepted on the command line (one day), so that
@@ -411,13 +420,11 @@ fn cmd_find_console(timeout: Duration) -> Result<(), String> {
     Ok(())
 }
 
-fn cmd_wake_console(
-    timeout: Duration,
-    console: Option<&str>,
-    wait: Duration,
-) -> Result<(), String> {
+fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
+    let timeout = Duration::from_secs_f64(args.timeout);
+    let wait = Duration::from_secs_f64(args.wait);
     let probe = find_sleeping_consoles(timeout, false)?;
-    let dev = select_console(probe.sleeping, console)?;
+    let dev = select_console(probe.sleeping, args.console.as_deref())?;
 
     println!("Waking up {}...", dev.describe());
     // The console may answer with an error status since we send no
@@ -438,17 +445,13 @@ fn cmd_wake_console(
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::parse().command {
-        Command::FindConsole { timeout } => cmd_find_console(Duration::from_secs_f64(timeout)),
-        Command::WakeConsole {
-            timeout,
-            console,
-            wait,
-        } => cmd_wake_console(
-            Duration::from_secs_f64(timeout),
-            console.as_deref(),
-            Duration::from_secs_f64(wait),
-        ),
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Some(Command::FindConsole { timeout }) => {
+            cmd_find_console(Duration::from_secs_f64(timeout))
+        }
+        Some(Command::WakeConsole(args)) => cmd_wake_console(&args),
+        None => cmd_wake_console(&cli.wake),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -633,6 +636,35 @@ mod tests {
         let picked = select_console(vec![a.clone(), b.clone()], Some("192.168.1.11")).unwrap();
         assert_eq!(picked.hostname, "PS5-B.local.");
         assert!(select_console(vec![a, b], Some("PS5-C")).is_err());
+    }
+
+    #[test]
+    fn default_command_is_wake_console() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+
+        let cli = Cli::try_parse_from(["ps5-wakeup"]).unwrap();
+        assert!(cli.command.is_none());
+        assert_eq!(cli.wake.timeout, DEFAULT_BROWSE_TIMEOUT.as_secs_f64());
+
+        let cli = Cli::try_parse_from(["ps5-wakeup", "-c", "PS5-A", "-w", "10"]).unwrap();
+        assert!(cli.command.is_none());
+        assert_eq!(cli.wake.console.as_deref(), Some("PS5-A"));
+        assert_eq!(cli.wake.wait, 10.0);
+
+        let cli = Cli::try_parse_from(["ps5-wakeup", "wake-console", "-c", "PS5-B"]).unwrap();
+        assert!(
+            matches!(cli.command, Some(Command::WakeConsole(ref a)) if a.console.as_deref() == Some("PS5-B"))
+        );
+
+        assert!(matches!(
+            Cli::try_parse_from(["ps5-wakeup", "find-console"])
+                .unwrap()
+                .command,
+            Some(Command::FindConsole { .. })
+        ));
+        // Top level options belong to wake-console only.
+        assert!(Cli::try_parse_from(["ps5-wakeup", "-c", "PS5-A", "find-console"]).is_err());
     }
 
     #[test]
