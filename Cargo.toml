@@ -3,11 +3,28 @@ name = "ps5-wakeup"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+default-run = "ps5-wakeup"
+
+[features]
+# Build the graphical application, ps5-wakeup-gui.
+gui = ["dep:eframe"]
+
+[[bin]]
+name = "ps5-wakeup-gui"
+required-features = ["gui"]
 
 # Only pure Rust crates: no wrapper around a C library.
 [dependencies]
 # Command line parsing.
 clap = { version = "4.6.10", features = ["derive"] }
+# Window and widgets (egui) of ps5-wakeup-gui, only built with it. The
+# windowing and OpenGL libraries of the system are loaded when it runs.
+eframe = { version = "0.38.1", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "x11",
+], optional = true }
 # List the network interfaces, to look for consoles on each of them.
 if-addrs = "0.16.0"
 # Parse the getInfo answer, to tell whether the console allows wake up.

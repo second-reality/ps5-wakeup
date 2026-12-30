@@ -19,6 +19,12 @@ From a copy of this repository:
 cargo install --path .
 ```
 
+To also install the graphical application, `ps5-wakeup-gui`:
+
+```sh
+cargo install --path . --features gui
+```
+
 ## Usage
 
 Wake up the PS5, if there is only one in rest mode:
@@ -40,6 +46,15 @@ service:
 ```sh
 ps5-wakeup find-console
 ```
+
+### Graphical application
+
+```sh
+ps5-wakeup-gui
+```
+
+It lists the PS5 consoles found on the network with their status, refreshed
+every 5 seconds. Click on "Wake up" to wake up a console in rest mode.
 
 ### Options
 
