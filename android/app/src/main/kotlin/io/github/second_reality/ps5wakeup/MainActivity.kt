@@ -1,5 +1,6 @@
 package io.github.second_reality.ps5wakeup
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,7 +15,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Native.start(filesDir.path)
-        follow()
+        follow(applicationContext)
         setContent { AppTheme { MainScreen(state) } }
     }
 
@@ -41,11 +42,15 @@ class MainActivity : ComponentActivity() {
         private var started = 0
 
         /** Follow the state given by the native library, in a thread. */
-        private fun follow() {
+        private fun follow(context: Context) {
             if (following) return
             following = true
             thread(isDaemon = true, name = "state") {
-                while (true) state = parseState(Native.nextState())
+                while (true) {
+                    val new = parseState(Native.nextState())
+                    WakeService.update(context, new.consoles.any { it.step != null })
+                    state = new
+                }
             }
         }
     }
