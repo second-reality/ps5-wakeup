@@ -47,6 +47,8 @@ struct SearchResult {
     consoles: Vec<Console>,
     /// Why the network could not be searched.
     error: Option<String>,
+    /// Network interfaces which could not be searched, and why.
+    interface_errors: Vec<String>,
     /// Addresses added by the user, with the console found there.
     manual: Vec<(Ipv4Addr, Option<Console>)>,
 }
@@ -59,18 +61,24 @@ fn search(manual: &[Ipv4Addr]) -> SearchResult {
             .iter()
             .map(|&ip| (ip, scope.spawn(move || ddp::query(ip, SEARCH_TIMEOUT))))
             .collect();
-        let (consoles, error) = match ddp::search_all(SEARCH_TIMEOUT) {
-            Ok(consoles) => (consoles, None),
-            Err(e) => (Vec::new(), Some(e.to_string())),
+        let (found, error) = match ddp::search_all(SEARCH_TIMEOUT) {
+            Ok(found) => (found, None),
+            Err(e) => (ddp::Found::default(), Some(e.to_string())),
         };
+        let interface_errors = found
+            .errors
+            .iter()
+            .map(|(ip, e)| format!("Cannot search from {ip}: {e}"))
+            .collect();
         // An address which cannot be asked is shown as not answering.
         let manual = queries
             .into_iter()
             .map(|(ip, query)| (ip, query.join().ok().and_then(Result::ok).flatten()))
             .collect();
         SearchResult {
-            consoles,
+            consoles: found.consoles,
             error,
+            interface_errors,
             manual,
         }
     })
@@ -350,12 +358,21 @@ fn search_all_the_time(
     notifier: &Notifier,
 ) {
     let mut paused = false;
+    let mut interface_errors = Vec::new();
     loop {
         let command = if paused {
             commands.recv().map_err(|_| RecvTimeoutError::Disconnected)
         } else {
             let start = Instant::now();
-            notifier.send(Event::Found(start, search(&addresses)));
+            let result = search(&addresses);
+            // Only when they change: searches are repeated all the time.
+            if result.interface_errors != interface_errors {
+                interface_errors.clone_from(&result.interface_errors);
+                for error in &interface_errors {
+                    log::debug!("{error}");
+                }
+            }
+            notifier.send(Event::Found(start, result));
             commands.recv_timeout(interval.saturating_sub(start.elapsed()))
         };
         // Search again at once after a command.
@@ -631,8 +648,8 @@ mod tests {
                 Instant::now(),
                 SearchResult {
                     consoles,
-                    error: None,
                     manual: vec![(ip, answer)],
+                    ..Default::default()
                 },
             )
         };

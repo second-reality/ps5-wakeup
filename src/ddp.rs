@@ -91,23 +91,38 @@ pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     })
 }
 
+/// Result of a search on every network interface.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// Every console which answered.
+    pub consoles: Vec<Console>,
+    /// Address of each interface which could not be searched, and why.
+    pub errors: Vec<(Ipv4Addr, io::Error)>,
+}
+
 /// Broadcast a search on every network interface and return every console
-/// answering within `timeout`.
+/// answering within `timeout`. Some interfaces may not be usable: only fail
+/// if every search failed.
 ///
 /// The system sends a broadcast through a single interface, the one of the
 /// default route, unless the socket is bound to the address of another one:
 /// run a search from each local address, all at the same time.
-pub fn search_all(timeout: Duration) -> io::Result<Vec<Console>> {
+pub fn search_all(timeout: Duration) -> io::Result<Found> {
     let dest = SocketAddrV4::new(Ipv4Addr::BROADCAST, PS5_PORT);
     let locals = local_addresses()?;
     let results: Vec<_> = std::thread::scope(|scope| {
         let searches: Vec<_> = locals
             .iter()
-            .map(|&local| scope.spawn(move || search(local, dest, timeout, false)))
+            .map(|&local| {
+                (
+                    local,
+                    scope.spawn(move || search(local, dest, timeout, false)),
+                )
+            })
             .collect();
         searches
             .into_iter()
-            .map(|search| search.join().expect("search thread panicked"))
+            .map(|(local, search)| (local, search.join().expect("search thread panicked")))
             .collect()
     });
     merge(results)
@@ -129,25 +144,29 @@ fn local_addresses() -> io::Result<Vec<Ipv4Addr>> {
     Ok(locals)
 }
 
-/// Merge the results of several searches, keeping each console once. Some
-/// interfaces may not be usable: only fail if every search failed.
-fn merge(results: Vec<io::Result<Vec<Console>>>) -> io::Result<Vec<Console>> {
+/// Merge the results of the searches made from each local address, keeping
+/// each console once.
+fn merge(results: Vec<(Ipv4Addr, io::Result<Vec<Console>>)>) -> io::Result<Found> {
     let mut found: BTreeMap<Ipv4Addr, Console> = BTreeMap::new();
     let mut any_success = false;
-    let mut error = None;
-    for result in results {
+    let mut errors = Vec::new();
+    for (local, result) in results {
         match result {
             Ok(consoles) => {
                 any_success = true;
                 found.extend(consoles.into_iter().map(|c| (c.ip, c)));
             }
-            Err(e) => error = Some(e),
+            Err(e) => errors.push((local, e)),
         }
     }
-    match error {
-        Some(e) if !any_success => Err(e),
-        _ => Ok(found.into_values().collect()),
+    match errors.pop() {
+        Some((_, e)) if !any_success => return Err(e),
+        last => errors.extend(last),
     }
+    Ok(Found {
+        consoles: found.into_values().collect(),
+        errors,
+    })
 }
 
 /// Ask the console at `ip` for its state, waiting at most `timeout`.
@@ -259,19 +278,28 @@ mod tests {
             let ip = Ipv4Addr::new(192, 168, 1, last);
             parse_answer(ip, STANDBY.as_bytes()).unwrap()
         };
-        let error = || Err(io::Error::from(ErrorKind::NetworkUnreachable));
+        let local = |last| Ipv4Addr::new(192, 168, 2, last);
+        let ok = |consoles| (local(1), Ok(consoles));
+        let error = |last| {
+            let error = io::Error::from(ErrorKind::NetworkUnreachable);
+            (local(last), Err(error))
+        };
         let ips = |results| -> Vec<u8> {
             let found = merge(results).unwrap();
-            found.iter().map(|c| c.ip.octets()[3]).collect()
+            found.consoles.iter().map(|c| c.ip.octets()[3]).collect()
         };
 
         // A console found through two interfaces is only kept once.
-        let results = vec![Ok(vec![console(2)]), Ok(vec![console(1), console(2)])];
+        let results = vec![ok(vec![console(2)]), ok(vec![console(1), console(2)])];
         assert_eq!(ips(results), [1, 2]);
-        // An unusable interface does not hide the result of the others.
-        assert_eq!(ips(vec![Ok(vec![console(1)]), error()]), [1]);
-        assert!(ips(vec![error(), Ok(vec![])]).is_empty());
-        assert!(merge(vec![error(), error()]).is_err());
+        // An unusable interface does not hide the result of the others, and
+        // is reported.
+        assert_eq!(ips(vec![ok(vec![console(1)]), error(2)]), [1]);
+        let found = merge(vec![error(2), ok(vec![]), error(3)]).unwrap();
+        assert!(found.consoles.is_empty());
+        let failed: Vec<_> = found.errors.iter().map(|(ip, _)| *ip).collect();
+        assert_eq!(failed, [local(2), local(3)]);
+        assert!(merge(vec![error(2), error(3)]).is_err());
     }
 
     #[test]

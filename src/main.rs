@@ -78,13 +78,17 @@ struct Probe {
 /// Find PS5 consoles on the network and tell which ones are in rest mode.
 fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
     eprintln!("Looking for PS5 consoles ({}s)", timeout.as_secs_f64());
-    let consoles: Vec<ddp::Console> = ddp::search_all(timeout)
-        .map_err(|e| format!("console search failed: {e}"))?
+    let found = ddp::search_all(timeout).map_err(|e| format!("console search failed: {e}"))?;
+    let consoles: Vec<ddp::Console> = found
+        .consoles
         .into_iter()
         .filter(ddp::Console::is_ps5)
         .collect();
 
     if consoles.is_empty() {
+        for (ip, e) in &found.errors {
+            eprintln!("warning: cannot search from {ip}: {e}");
+        }
         return Err("no PS5 console found on the network".to_string());
     }
     Ok(sort_consoles(consoles))

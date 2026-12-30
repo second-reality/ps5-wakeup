@@ -3,7 +3,8 @@
 //! application.
 //!
 //! The steps of a wake-up are logged with the `log` crate, at the debug level.
-//! DDP requests are not: they are repeated all the time.
+//! DDP requests are not: they are repeated all the time. Only the network
+//! interfaces which cannot be searched are, when this changes.
 
 pub mod config;
 pub mod ddp;
