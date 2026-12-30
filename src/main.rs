@@ -118,7 +118,10 @@ impl SpotifyDevice {
     ///
     /// We have no Spotify credentials, so the login fields are empty: the
     /// request only serves to make the console come out of rest mode.
-    fn add_user(&self) -> Result<String, String> {
+    ///
+    /// A console in rest mode answers with HTTP status 500, which is
+    /// expected: `Ok(None)` is returned in this case.
+    fn add_user(&self) -> Result<Option<String>, String> {
         let url = self.endpoint_url()?;
         http_agent()
             .post(&url)
@@ -134,7 +137,11 @@ impl SpotifyDevice {
                 ("version", ZEROCONF_VERSION),
             ])
             .and_then(|mut resp| resp.body_mut().read_to_string())
-            .map_err(|e| format!("POST {url}: {e}"))
+            .map(Some)
+            .or_else(|e| match e {
+                ureq::Error::StatusCode(500) => Ok(None),
+                e => Err(format!("POST {url}: {e}")),
+            })
     }
 
     /// Whether `name` designates this device: its hostname (with or without
@@ -447,7 +454,8 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
     // credentials, or drop the connection while waking: only the
     // availability polled afterwards tells whether it worked.
     match dev.add_user() {
-        Ok(body) => println!("  addUser  = {body}"),
+        Ok(Some(body)) => println!("  addUser  = {body}"),
+        Ok(None) => {} // HTTP 500, expected
         Err(e) => eprintln!("warning: {e}"),
     }
 
@@ -500,6 +508,14 @@ mod tests {
     /// Serve a single HTTP request answering `body`; the thread returns the
     /// request received (request line, headers and body).
     fn serve_once(body: &'static str) -> (u16, JoinHandle<String>) {
+        serve_once_with_status("200 OK", body)
+    }
+
+    /// Like [`serve_once`], answering with HTTP `status` (e.g. "200 OK").
+    fn serve_once_with_status(
+        status: &'static str,
+        body: &'static str,
+    ) -> (u16, JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
@@ -524,7 +540,7 @@ mod tests {
             request.push_str(&String::from_utf8(req_body).unwrap());
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .unwrap();
@@ -583,7 +599,10 @@ mod tests {
     fn add_user_over_http() {
         let (port, server) = serve_once(r#"{"status":203}"#);
         let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc/0"));
-        assert_eq!(dev.add_user().unwrap(), r#"{"status":203}"#);
+        assert_eq!(
+            dev.add_user().unwrap().as_deref(),
+            Some(r#"{"status":203}"#)
+        );
         let request = server.join().unwrap();
         assert!(request.starts_with("POST /zc/0 HTTP/1.1"), "{request}");
         assert!(
@@ -597,6 +616,20 @@ mod tests {
             request.contains(&format!("deviceId={CLIENT_DEVICE_ID}")),
             "{request}"
         );
+    }
+
+    #[test]
+    fn add_user_ignores_status_500() {
+        let (port, server) = serve_once_with_status("500 Internal Server Error", "");
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc/0"));
+        assert_eq!(dev.add_user().unwrap(), None);
+        server.join().unwrap();
+
+        // Other error statuses are still reported.
+        let (port, server) = serve_once_with_status("404 Not Found", "");
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc/0"));
+        assert!(dev.add_user().is_err());
+        server.join().unwrap();
     }
 
     #[test]
