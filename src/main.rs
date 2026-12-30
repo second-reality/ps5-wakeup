@@ -11,6 +11,8 @@ use clap::{Parser, Subcommand};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 
 const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local.";
+/// mDNS hostname prefix advertised by PS5 consoles.
+const PS5_HOSTNAME_PREFIX: &str = "PS5-";
 const DEFAULT_BROWSE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Like the standard `println!`, but ignore write errors instead of
@@ -39,6 +41,12 @@ struct SpotifyDevice {
     addresses: Vec<String>,
     port: u16,
     txt: Vec<(String, String)>,
+}
+
+impl SpotifyDevice {
+    fn is_ps5(&self) -> bool {
+        self.hostname.starts_with(PS5_HOSTNAME_PREFIX)
+    }
 }
 
 impl From<&ResolvedService> for SpotifyDevice {
@@ -105,7 +113,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Search the local network for Spotify Connect devices (mDNS).
+    /// Search the local network for PS5 consoles exposing Spotify Connect (mDNS).
     FindConsole {
         /// How long to browse the network, in seconds.
         #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
@@ -119,7 +127,9 @@ const MAX_SECS: f64 = 86400.0;
 
 /// Parse a duration in seconds given on the command line.
 fn parse_secs(value: &str) -> Result<f64, String> {
-    let secs: f64 = value.parse().map_err(|_| format!("invalid number: {value}"))?;
+    let secs: f64 = value
+        .parse()
+        .map_err(|_| format!("invalid number: {value}"))?;
     Duration::try_from_secs_f64(secs).map_err(|e| e.to_string())?;
     if secs > MAX_SECS {
         return Err(format!("must be at most {MAX_SECS} seconds"));
@@ -141,20 +151,20 @@ fn cmd_find_console(timeout: Duration) -> ExitCode {
         "Browsing {SPOTIFY_CONNECT_SERVICE} for {:.1}s...",
         timeout.as_secs_f64()
     );
-    let devices = match discover_spotify_devices(timeout) {
-        Ok(d) => d,
+    let consoles: Vec<SpotifyDevice> = match discover_spotify_devices(timeout) {
+        Ok(d) => d.into_iter().filter(SpotifyDevice::is_ps5).collect(),
         Err(e) => {
             eprintln!("error: mDNS browse failed: {e}");
             return ExitCode::FAILURE;
         }
     };
 
-    if devices.is_empty() {
-        eprintln!("No Spotify Connect device found.");
+    if consoles.is_empty() {
+        eprintln!("No PS5 console found.");
         return ExitCode::FAILURE;
     }
 
-    for dev in &devices {
+    for dev in &consoles {
         println!("{}", dev.instance);
         println!("  hostname = {}", dev.hostname);
         println!("  address  = {}", dev.addresses.join(", "));
