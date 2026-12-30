@@ -2,6 +2,7 @@
 name = "ps5-wakeup"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 
 # Only pure Rust crates: no wrapper around a C library.
 [dependencies]
