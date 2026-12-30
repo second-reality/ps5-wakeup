@@ -30,6 +30,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 # Window and widgets (egui) of ps5-wakeup-gui, only built with it. The
 # windowing and OpenGL libraries of the system are loaded when it runs.
 eframe = { version = "0.38.1", default-features = false, features = [
+    "clipboard",
     "default_fonts",
     "glow",
     "wayland",
