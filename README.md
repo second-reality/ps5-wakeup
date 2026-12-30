@@ -24,6 +24,23 @@ cargo build --release --features gui
 
 The programs are in `target/release`.
 
+### Android application
+
+It needs a JDK (17 or later) and the
+[Android SDK](https://developer.android.com/studio), with its NDK. Set
+`ANDROID_HOME` to the folder of the SDK, then:
+
+```sh
+rustup target add aarch64-linux-android
+cd android
+./gradlew assembleRelease
+```
+
+The application is `android/app/build/outputs/apk/release/app-release.apk`, for
+Android 8 or later on 64-bit ARM. It is signed with the debug key of your
+computer, unless `PS5_WAKEUP_KEYSTORE` (file), `PS5_WAKEUP_KEYSTORE_PASSWORD` and
+`PS5_WAKEUP_KEY_ALIAS` give another one.
+
 ## Usage
 
 ### Graphical application

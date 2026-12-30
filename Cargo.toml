@@ -5,6 +5,11 @@ edition = "2024"
 license = "MIT"
 default-run = "ps5-wakeup"
 
+[workspace]
+members = ["android/rust"]
+# The library of the Android application is built by Gradle.
+default-members = ["."]
+
 [features]
 # Build the graphical application, ps5-wakeup-gui.
 gui = ["dep:eframe"]

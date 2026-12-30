@@ -1944,6 +1944,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ps5-wakeup-android"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "ps5-wakeup",
+ "serde_json",
+]
+
+[[package]]
 name = "pxfm"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
