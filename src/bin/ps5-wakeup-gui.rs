@@ -10,11 +10,13 @@
 
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
 
+use ps5_wakeup::config;
 use ps5_wakeup::ddp::{self, Console};
 use ps5_wakeup::spotify::ENABLE_WAKE_HELP;
 use ps5_wakeup::wake::{DEFAULT_WAKE_WAIT, Progress, WakeError, wake};
@@ -319,15 +321,34 @@ struct App {
     address: String,
     /// Why the address typed could not be added.
     address_error: Option<String>,
+    /// Where to save the addresses added by the user, if possible.
+    config: Option<PathBuf>,
+    /// Why they could not be loaded or saved.
+    config_error: Option<String>,
 }
 
 impl App {
     fn new(ctx: &egui::Context) -> Self {
         let (sender, events) = channel();
+        let mut consoles = Consoles::default();
+        let mut config = config::path();
+        let mut config_error = None;
+        let mut addresses = Vec::new();
+        if let Some(path) = &config {
+            match config::load_addresses(path) {
+                Ok(saved) => addresses = saved,
+                Err(e) => {
+                    config_error = Some(format!("Cannot read {}: {e}", path.display()));
+                    // Don't overwrite a file which may be repaired.
+                    config = None;
+                }
+            }
+        }
+        consoles.manual = addresses.iter().map(|&ip| (ip, false)).collect();
+
         let (manual, new_addresses) = channel();
         let notifier = Notifier::new(ctx, &sender);
         std::thread::spawn(move || {
-            let mut addresses = Vec::new();
             loop {
                 let start = Instant::now();
                 notifier.send(Event::Found(search(&addresses)));
@@ -341,18 +362,26 @@ impl App {
             }
         });
         Self {
-            consoles: Consoles::default(),
+            consoles,
             events,
             sender,
             manual,
             address: String::new(),
             address_error: None,
+            config,
+            config_error,
         }
     }
 
-    /// Tell the search thread that the addresses added by the user changed.
-    fn manual_changed(&self) {
-        let addresses = self.consoles.manual.keys().copied().collect();
+    /// Save the addresses added by the user, and give them to the search
+    /// thread. To call when they change.
+    fn manual_changed(&mut self) {
+        let addresses: Vec<_> = self.consoles.manual.keys().copied().collect();
+        if let Some(path) = &self.config {
+            self.config_error = config::save_addresses(path, &addresses)
+                .err()
+                .map(|e| format!("Cannot save {}: {e}", path.display()));
+        }
         // The search thread only ends with the application.
         let _ = self.manual.send(addresses);
     }
@@ -378,7 +407,10 @@ impl App {
                 }
             }
         });
-        if let Some(e) = &self.address_error {
+        for e in [&self.address_error, &self.config_error]
+            .into_iter()
+            .flatten()
+        {
             ui.colored_label(RED, e);
         }
     }
