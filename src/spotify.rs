@@ -71,11 +71,14 @@ impl SpotifyDevice {
     /// Query the console's ZeroConf `getInfo` action and return the raw body.
     pub fn get_info(&self) -> Result<String, String> {
         let url = format!("{}?action=getInfo", self.endpoint_url()?);
+        log::debug!("HTTP: GET {url}");
         http_agent()
             .get(&url)
             .call()
             .and_then(|mut resp| resp.body_mut().read_to_string())
             .map_err(|e| format!("GET {url}: {e}"))
+            .inspect(|body| log::debug!("HTTP: getInfo answer: {body}"))
+            .inspect_err(|e| log::debug!("HTTP: {e}"))
     }
 
     /// Send a ZeroConf `addUser` request and return the raw body.
@@ -87,6 +90,7 @@ impl SpotifyDevice {
     /// expected: `Ok(None)` is returned in this case.
     pub fn add_user(&self) -> Result<Option<String>, String> {
         let url = self.endpoint_url()?;
+        log::debug!("HTTP: POST {url} (addUser)");
         http_agent()
             .post(&url)
             .send_form([
@@ -106,6 +110,11 @@ impl SpotifyDevice {
                 ureq::Error::StatusCode(500) => Ok(None),
                 e => Err(format!("POST {url}: {e}")),
             })
+            .inspect(|body| match body {
+                Some(body) => log::debug!("HTTP: addUser answer: {body}"),
+                None => log::debug!("HTTP: addUser answer: status 500, as expected"),
+            })
+            .inspect_err(|e| log::debug!("HTTP: {e}"))
     }
 }
 
