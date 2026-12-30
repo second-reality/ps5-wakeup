@@ -49,6 +49,8 @@ fn http_agent() -> ureq::Agent {
         .timeout_global(Some(HTTP_TIMEOUT))
         // Consoles are on the local network: ignore http_proxy.
         .proxy(None)
+        // They have no reason to send us to another address.
+        .max_redirects(0)
         .build()
         .into()
 }
@@ -321,6 +323,21 @@ mod tests {
                 .unwrap()
                 .starts_with("GET /zc/0?action=getInfo HTTP/1.1")
         );
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let status = format!(
+            "302 Found\r\nLocation: http://{}/",
+            other.local_addr().unwrap()
+        );
+        let (port, server) = serve_once_with_status(status.leak(), "moved");
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc"));
+        assert_eq!(dev.get_info().unwrap(), "moved");
+        server.join().unwrap();
+        assert!(other.accept().is_err());
     }
 
     #[test]
