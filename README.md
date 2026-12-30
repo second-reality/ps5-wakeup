@@ -10,32 +10,6 @@ It doesn't need your Spotify or PlayStation credentials.
   > Settings -> System -> Power Saving -> Features available in Rest mode ->
   > Enable Turning On PS5 from Spotify
 
-## Build
-
-```sh
-cargo build --release
-```
-
-To also build the graphical application, `ps5-wakeup-gui`:
-
-```sh
-cargo build --release --features gui
-```
-
-The programs are in `target/release`.
-
-### Android application
-
-It needs a JDK (17 or later) and the
-[Android SDK](https://developer.android.com/studio), with its NDK. Set
-`ANDROID_HOME` to the folder of the SDK, then:
-
-```sh
-rustup target add aarch64-linux-android
-cd android
-./gradlew assembleRelease
-```
-
 ## Usage
 
 ### Graphical application
@@ -78,6 +52,32 @@ ps5-wakeup find-console
 | `-w`, `--wait <SECONDS>` | How long to wait for the console to wake up | 60 |
 
 `find-console` only accepts `--timeout`.
+
+## Build
+
+```sh
+cargo build --release
+```
+
+To also build the graphical application, `ps5-wakeup-gui`:
+
+```sh
+cargo build --release --features gui
+```
+
+The programs are in `target/release`.
+
+### Android application
+
+It needs a JDK (17 or later) and the
+[Android SDK](https://developer.android.com/studio), with its NDK. Set
+`ANDROID_HOME` to the folder of the SDK, then:
+
+```sh
+rustup target add aarch64-linux-android
+cd android
+./gradlew assembleRelease
+```
 
 ## Troubleshooting
 
