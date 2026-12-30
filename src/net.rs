@@ -17,6 +17,12 @@ pub(crate) fn no_answer_yet(error: &io::Error) -> bool {
     )
 }
 
+/// Replace the control characters of a text received from the network: a
+/// terminal would obey them.
+pub(crate) fn printable(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -26,5 +32,10 @@ mod tests {
         assert!(no_answer_yet(&ErrorKind::WouldBlock.into()));
         assert!(no_answer_yet(&ErrorKind::ConnectionReset.into()));
         assert!(!no_answer_yet(&ErrorKind::PermissionDenied.into()));
+    }
+
+    #[test]
+    fn control_characters_are_replaced() {
+        assert_eq!(printable("PS5\x1b[31m\r\n\u{9b}é"), "PS5 [31m   é");
     }
 }

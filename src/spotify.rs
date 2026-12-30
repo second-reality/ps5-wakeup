@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use crate::mdns;
+use crate::net::printable;
 
 const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local";
 /// How long to wait for a console to answer the Spotify Connect query.
@@ -68,7 +69,8 @@ impl SpotifyDevice {
         Ok(format!("http://{addr}{sep}{cpath}"))
     }
 
-    /// Query the console's ZeroConf `getInfo` action and return the raw body.
+    /// Query the console's ZeroConf `getInfo` action and return the body, without
+    /// control characters.
     pub fn get_info(&self) -> Result<String, String> {
         let url = format!("{}?action=getInfo", self.endpoint_url()?);
         log::debug!("HTTP: GET {url}");
@@ -76,12 +78,14 @@ impl SpotifyDevice {
             .get(&url)
             .call()
             .and_then(|mut resp| resp.body_mut().read_to_string())
+            .map(|body| printable(&body))
             .map_err(|e| format!("GET {url}: {e}"))
             .inspect(|body| log::debug!("HTTP: getInfo answer: {body}"))
             .inspect_err(|e| log::debug!("HTTP: {e}"))
     }
 
-    /// Send a ZeroConf `addUser` request and return the raw body.
+    /// Send a ZeroConf `addUser` request and return the body, without control
+    /// characters.
     ///
     /// We have no Spotify credentials, so the login fields are empty: the
     /// request only serves to make the console come out of rest mode.
@@ -105,7 +109,7 @@ impl SpotifyDevice {
                 ("version", ZEROCONF_VERSION),
             ])
             .and_then(|mut resp| resp.body_mut().read_to_string())
-            .map(Some)
+            .map(|body| Some(printable(&body)))
             .or_else(|e| match e {
                 ureq::Error::StatusCode(500) => Ok(None),
                 e => Err(format!("POST {url}: {e}")),
@@ -133,10 +137,14 @@ impl SpotifyDevice {
         addresses.sort();
         addresses.insert(0, ip);
         Self {
-            hostname: service.hostname,
+            hostname: printable(&service.hostname),
             addresses,
             port: service.port,
-            txt: service.txt,
+            txt: service
+                .txt
+                .iter()
+                .map(|(k, v)| (printable(k), printable(v)))
+                .collect(),
         }
     }
 }
@@ -265,6 +273,15 @@ mod tests {
         ] {
             assert!(!wake_forbidden(info), "{info}");
         }
+    }
+
+    #[test]
+    fn answers_have_no_control_characters() {
+        let (port, server) = serve_once("{\r\n\"availability\":\"SLEEP\"}\x1b[31m");
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc"));
+        let info = dev.get_info().unwrap();
+        assert_eq!(info, r#"{  "availability":"SLEEP"} [31m"#);
+        server.join().unwrap();
     }
 
     #[test]

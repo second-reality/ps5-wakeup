@@ -20,7 +20,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-use crate::net::no_answer_yet;
+use crate::net::{no_answer_yet, printable};
 
 /// UDP port PS5 consoles listen on for DDP requests.
 pub const PS5_PORT: u16 = 9302;
@@ -73,7 +73,7 @@ impl Console {
     }
 }
 
-/// Parse a DDP answer received from `ip`.
+/// Parse a DDP answer received from `ip`. Control characters are replaced.
 pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     let text = std::str::from_utf8(data).ok()?;
     let mut lines = text.lines();
@@ -81,12 +81,12 @@ pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     let (code, reason) = status_line.split_once(' ').unwrap_or((status_line, ""));
     let fields = lines
         .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .map(|(k, v)| (printable(k.trim()), printable(v.trim())))
         .collect();
     Some(Console {
         ip,
         status: code.trim().parse().ok()?,
-        status_text: reason.trim().to_string(),
+        status_text: printable(reason.trim()),
         fields,
     })
 }
@@ -272,6 +272,14 @@ mod tests {
         assert_eq!(ips(vec![Ok(vec![console(1)]), error()]), [1]);
         assert!(ips(vec![error(), Ok(vec![])]).is_empty());
         assert!(merge(vec![error(), error()]).is_err());
+    }
+
+    #[test]
+    fn control_characters_are_replaced() {
+        let answer = b"HTTP/1.1 620 \x1b[1mStandby\nhost-name:\x1b[31mPS5\n";
+        let c = parse_answer(Ipv4Addr::LOCALHOST, answer).unwrap();
+        assert_eq!(c.status_text, " [1mStandby");
+        assert_eq!(c.name(), " [31mPS5");
     }
 
     #[test]
