@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 /// Folder of this application.
 const FOLDER: &str = "ps5-wakeup";
-const FILE: &str = "config.json";
+/// Name of the settings file.
+pub const FILE: &str = "config.json";
 /// Addresses of consoles added by the user.
 const ADDRESSES: &str = "addresses";
 
