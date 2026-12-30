@@ -55,6 +55,8 @@ ps5-wakeup find-console
 
 ## Build
 
+It needs Rust 1.88 or later, or 1.95 for the graphical application.
+
 ```sh
 cargo build --release
 ```

@@ -2,6 +2,8 @@
 name = "ps5-wakeup"
 version = "0.1.0"
 edition = "2024"
+# The graphical application needs a later one, given by eframe.
+rust-version = "1.88"
 license = "MIT"
 default-run = "ps5-wakeup"
 
