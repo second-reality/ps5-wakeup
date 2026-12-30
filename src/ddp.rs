@@ -1,0 +1,208 @@
+//! PlayStation Device Discovery Protocol (DDP).
+//!
+//! Consoles listen on UDP port 9302 (PS5) for HTTP-like requests. A `SRCH`
+//! request, sent unicast or broadcast, is answered with the console state:
+//!
+//! ```text
+//! HTTP/1.1 620 Server Standby
+//! host-id:904748268AAD
+//! host-type:PS5
+//! host-name:PS5-017
+//! host-request-port:997
+//! device-discovery-protocol-version:00030010
+//! system-version:14420001
+//! ```
+//!
+//! The status is `620 Server Standby` in rest mode and `200 Ok` when on.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::time::{Duration, Instant};
+
+/// UDP port PS5 consoles listen on for DDP requests.
+pub const PS5_PORT: u16 = 9302;
+/// DDP protocol version used by PS5 consoles.
+const PROTOCOL_VERSION: &str = "00030010";
+/// UDP is lossy: repeat the request at this interval while waiting.
+const RESEND_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Status code of a console in rest mode.
+const STATUS_STANDBY: u16 = 620;
+
+/// A console answering DDP requests.
+#[derive(Debug, Clone)]
+pub struct Console {
+    pub ip: Ipv4Addr,
+    /// Status code, e.g. 620.
+    pub status: u16,
+    /// Header fields, in the order of the answer.
+    pub fields: Vec<(String, String)>,
+}
+
+impl Console {
+    /// Look up a header field (keys are case-insensitive).
+    pub fn field(&self, key: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// Name of the console, as set by its owner (e.g. `PS5-017`).
+    pub fn name(&self) -> &str {
+        self.field("host-name").unwrap_or("unnamed console")
+    }
+
+    pub fn is_ps5(&self) -> bool {
+        self.field("host-type") == Some("PS5")
+    }
+
+    pub fn in_standby(&self) -> bool {
+        self.status == STATUS_STANDBY
+    }
+}
+
+/// Parse a DDP answer received from `ip`.
+pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
+    let text = std::str::from_utf8(data).ok()?;
+    let mut lines = text.lines();
+    let status_line = lines.next()?.strip_prefix("HTTP/1.1 ")?;
+    let code = status_line.split(' ').next()?;
+    let fields = lines
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    Some(Console {
+        ip,
+        status: code.trim().parse().ok()?,
+        fields,
+    })
+}
+
+/// Broadcast a search on the local network and return every console
+/// answering within `timeout`.
+pub fn search_all(timeout: Duration) -> io::Result<Vec<Console>> {
+    search(
+        SocketAddrV4::new(Ipv4Addr::BROADCAST, PS5_PORT),
+        timeout,
+        false,
+    )
+}
+
+/// Send `SRCH` requests to `dest` until `timeout`, or until the first
+/// answer if `first_only`, and collect the answers (one per console).
+fn search(dest: SocketAddrV4, timeout: Duration, first_only: bool) -> io::Result<Vec<Console>> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    socket.set_broadcast(true)?;
+    let request =
+        format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{PROTOCOL_VERSION}\n");
+
+    let mut found: BTreeMap<Ipv4Addr, Console> = BTreeMap::new();
+    let mut buf = [0u8; 2048];
+    let deadline = Instant::now() + timeout;
+    let mut next_send = Instant::now();
+    // Error of the last request sent, if it failed. The network may only be
+    // down for a moment: go on until the deadline.
+    let mut send_error = None;
+
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        if now >= next_send {
+            send_error = socket.send_to(request.as_bytes(), dest).err();
+            next_send = now + RESEND_INTERVAL;
+        }
+        let wait = deadline.min(next_send) - now;
+        socket.set_read_timeout(Some(wait.max(Duration::from_millis(1))))?;
+        match socket.recv_from(&mut buf) {
+            Ok((n, SocketAddr::V4(from))) => {
+                if let Some(console) = parse_answer(*from.ip(), &buf[..n]) {
+                    found.insert(*from.ip(), console);
+                    if first_only {
+                        break;
+                    }
+                }
+            }
+            Ok(_) => {}
+            // Interrupted: the process was suspended then resumed.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    match send_error {
+        Some(e) if found.is_empty() => Err(e),
+        _ => Ok(found.into_values().collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STANDBY: &str = "HTTP/1.1 620 Server Standby\nhost-id:904748268AAD\nhost-type:PS5\nhost-name:PS5-017\nhost-request-port:997\ndevice-discovery-protocol-version:00030010\nsystem-version:14420001\n";
+
+    #[test]
+    fn parse_standby() {
+        let c = parse_answer(Ipv4Addr::new(192, 168, 1, 136), STANDBY.as_bytes()).unwrap();
+        assert_eq!(c.status, 620);
+        assert!(c.in_standby() && c.is_ps5());
+        assert_eq!(c.name(), "PS5-017");
+        assert_eq!(c.field("HOST-ID"), Some("904748268AAD"));
+    }
+
+    #[test]
+    fn parse_on() {
+        let c = parse_answer(
+            Ipv4Addr::LOCALHOST,
+            b"HTTP/1.1 200 Ok\r\nhost-type:PS5\r\nhost-name:PS5-017\r\n",
+        )
+        .unwrap();
+        assert!(!c.in_standby());
+        assert_eq!(c.name(), "PS5-017");
+    }
+
+    #[test]
+    fn parse_invalid() {
+        assert!(parse_answer(Ipv4Addr::LOCALHOST, b"").is_none());
+        assert!(parse_answer(Ipv4Addr::LOCALHOST, b"SRCH * HTTP/1.1\n").is_none());
+        assert!(parse_answer(Ipv4Addr::LOCALHOST, b"HTTP/1.1 abc\n").is_none());
+        assert!(parse_answer(Ipv4Addr::LOCALHOST, &[0xff, 0xfe]).is_none());
+    }
+
+    #[test]
+    fn send_error_is_reported() {
+        // Port 0 is not a valid destination.
+        let dest = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        assert!(search(dest, Duration::from_millis(50), false).is_err());
+    }
+
+    #[test]
+    fn search_over_udp() {
+        let responder = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = responder.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = responder.recv_from(&mut buf).unwrap();
+            responder.send_to(STANDBY.as_bytes(), from).unwrap();
+            String::from_utf8(buf[..n].to_vec()).unwrap()
+        });
+        let found = search(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("SRCH * HTTP/1.1\n"), "{request}");
+        assert!(request.contains("device-discovery-protocol-version:00030010"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name(), "PS5-017");
+    }
+}
