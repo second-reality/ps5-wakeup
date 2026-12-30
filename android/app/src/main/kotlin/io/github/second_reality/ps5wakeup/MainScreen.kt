@@ -175,7 +175,9 @@ private fun SearchState(state: State) {
 private fun rememberNotificationRequest(): () -> Unit {
     val context = LocalContext.current
     // Whatever the answer is, the wake-up goes on.
-    val launcher = rememberLauncherForActivityResult(RequestPermission()) {}
+    val launcher = rememberLauncherForActivityResult(RequestPermission()) { allowed ->
+        if (allowed) WakeService.showNotification(context)
+    }
     return {
         // Always allowed before Android 13.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

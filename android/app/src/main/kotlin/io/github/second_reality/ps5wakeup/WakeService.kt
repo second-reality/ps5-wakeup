@@ -53,15 +53,30 @@ class WakeService : Service() {
         private const val ID = 1
         private var running = false
 
-        /** Run while a console is [waking] up. Only called from one thread. */
+        /** Run while a console is [waking] up. */
+        @Synchronized
         fun update(context: Context, waking: Boolean) {
             if (waking == running) return
             running = waking
-            val intent = Intent(context, WakeService::class.java)
+            if (waking) start(context) else context.stopService(intent(context))
+        }
+
+        /**
+         * Show the notification again, if running: Android hid it if it was not
+         * allowed yet when the service started.
+         */
+        @Synchronized
+        fun showNotification(context: Context) {
+            if (running) start(context)
+        }
+
+        private fun intent(context: Context) = Intent(context, WakeService::class.java)
+
+        private fun start(context: Context) {
             // Not startForegroundService(): stopping the service before it had
             // time to start would crash the application.
             try {
-                if (waking) context.startService(intent) else context.stopService(intent)
+                context.startService(intent(context))
             } catch (e: IllegalStateException) {
                 notAllowed(e)
             }
