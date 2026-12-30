@@ -282,11 +282,11 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
         });
         match result {
             Ok(a) if a == AVAILABILITY_SLEEP => {
-                println!("  {} is in rest mode", dev.hostname);
+                println!("{} is in rest mode", dev.hostname);
                 probe.sleeping.push(dev);
             }
             Ok(_) => {
-                println!("  {} is not in rest mode, discarded", dev.hostname);
+                println!("{} is not in rest mode, discarded", dev.hostname);
                 probe.awake.push(dev);
             }
             Err(e) => {
@@ -456,7 +456,7 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
         wait.as_secs_f64()
     );
     wait_awake(&dev, wait)?;
-    println!("  {} is awake", dev.hostname);
+    println!("{} is awake", dev.hostname);
     Ok(())
 }
 
