@@ -523,6 +523,9 @@ impl Session {
             self.config_error = config::save_addresses(path, &addresses)
                 .err()
                 .map(|e| format!("Cannot save {}: {e}", path.display()));
+        } else if self.config_error.is_none() {
+            self.config_error =
+                Some("Addresses are not saved: no configuration folder found".to_string());
         }
         // The search thread only ends with the session.
         let _ = self.commands.send(Command::Addresses(addresses));
@@ -709,6 +712,33 @@ mod tests {
         // ... unless it is found on the network.
         list.handle(search(vec![a()], Some(a())));
         assert_eq!(list.rows.len(), 1);
+    }
+
+    #[test]
+    fn addresses_not_saved_are_reported() {
+        let (sender, events) = channel();
+        let (commands, received) = channel();
+        let mut session = Session {
+            consoles: Consoles::default(),
+            events,
+            sender,
+            notify: Arc::new(|| {}),
+            commands,
+            config: None,
+            config_error: None,
+            messages: Messages::default(),
+        };
+        assert!(session.add("PS5-A").is_err());
+        assert!(session.config_error().is_none());
+        session.add("192.168.1.10").unwrap();
+        assert!(session.config_error().unwrap().contains("not saved"));
+        // Still used until the end.
+        assert!(matches!(received.try_recv(), Ok(Command::Addresses(ips)) if ips.len() == 1));
+
+        // Why the file could not be read is more useful.
+        session.config_error = Some("Cannot read".to_string());
+        session.add("192.168.1.11").unwrap();
+        assert_eq!(session.config_error(), Some("Cannot read"));
     }
 
     #[test]
