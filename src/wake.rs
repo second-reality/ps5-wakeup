@@ -154,7 +154,15 @@ mod tests {
         std::thread::spawn(move || {
             for (i, stream) in server.incoming().enumerate() {
                 let mut stream = stream.unwrap();
-                let _ = stream.read(&mut [0; 4096]);
+                // Read the whole request, up to the last field of its form:
+                // else closing the connection could discard the answer.
+                let mut request = Vec::new();
+                while !request.ends_with(b"version=2.7.1") {
+                    let mut buf = [0; 4096];
+                    let n = stream.read(&mut buf).unwrap();
+                    assert_ne!(n, 0, "incomplete request");
+                    request.extend_from_slice(&buf[..n]);
+                }
                 if i >= failures {
                     let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
                 }
