@@ -24,7 +24,7 @@ const ZEROCONF_VERSION: &str = "2.7.1";
 /// allow being woken up from Spotify.
 pub const AVAILABILITY_NOT_AUTHORIZED: &str = "NOT-AUTHORIZED";
 /// How to allow a console to be woken up from Spotify.
-pub const ENABLE_WAKE_HELP: &str = "To enable wakeup from Spotify, enable:\n\
+pub const ENABLE_WAKE_HELP: &str = "To allow wake-up from Spotify, enable:\n\
     Settings -> System -> Power Saving -> Features available in Rest mode -> \
     Enable Turning On PS5 from Spotify";
 

@@ -46,7 +46,7 @@ macro_rules! eprintln {
 /// how to enable it.
 fn warn_wake_forbidden(console: &ddp::Console) {
     eprintln!(
-        "warning: {} does not allow wake up from Spotify ({AVAILABILITY_NOT_AUTHORIZED})",
+        "warning: {} does not allow being woken up from Spotify ({AVAILABILITY_NOT_AUTHORIZED})",
         describe(console)
     );
     eprintln!("{ENABLE_WAKE_HELP}");
@@ -96,8 +96,8 @@ fn probe_console(ip: Ipv4Addr, timeout: Duration) -> Result<Probe, String> {
     match ddp::query(ip, timeout) {
         Ok(Some(console)) if console.is_ps5() => Ok(sort_consoles(vec![console])),
         Ok(Some(console)) => Err(format!("{} is not a PS5 console", describe(&console))),
-        Ok(None) => Err(format!("no PS5 console answers at {ip}")),
-        Err(e) => Err(format!("cannot ask the console at {ip}: {e}")),
+        Ok(None) => Err(format!("no PS5 console answered at {ip}")),
+        Err(e) => Err(format!("cannot query the console at {ip}: {e}")),
     }
 }
 
@@ -112,7 +112,7 @@ fn sort_consoles(consoles: Vec<ddp::Console>) -> Probe {
             println!("{} is in rest mode", describe(&console));
             probe.sleeping.push(console);
         } else {
-            println!("{} is not in rest mode, discarded", describe(&console));
+            println!("{} is not in rest mode, skipping it", describe(&console));
             probe.awake.push(console);
         }
     }
@@ -204,7 +204,7 @@ struct WakeArgs {
     timeout: f64,
     /// Console to wake: name (e.g. PS5-017) or IP address.
     /// Optional when a single console in rest mode is found.
-    /// With an IP address, the console is asked directly: no search.
+    /// With an IP address, the console is queried directly, without a search.
     #[arg(short, long, value_name = "NAME|IP")]
     console: Option<String>,
     /// How long to wait for the console to leave rest mode, in seconds.

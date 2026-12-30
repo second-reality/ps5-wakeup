@@ -68,7 +68,7 @@ pub fn save_addresses(path: &Path, addresses: &[Ipv4Addr]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, format!("{config:#}\n"))?;
     fs::rename(&temporary, path)?;
-    log::debug!("Addresses saved in {}", path.display());
+    log::debug!("Addresses saved to {}", path.display());
     Ok(())
 }
 

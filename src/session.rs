@@ -231,9 +231,9 @@ impl Consoles {
     /// Add an address typed by the user.
     fn add_manual(&mut self, text: &str) -> Result<(), String> {
         let text = text.trim();
-        let ip = text
-            .parse()
-            .map_err(|_| format!("\"{text}\" is not an IP address, like 192.168.1.10"))?;
+        let ip = text.parse().map_err(|_| {
+            format!("\"{text}\" is not a valid IPv4 address (example: 192.168.1.10)")
+        })?;
         self.manual.entry(ip).or_insert(false);
         Ok(())
     }
@@ -517,9 +517,9 @@ impl Session {
         std::thread::spawn(move || {
             let result = wake(&console, DEFAULT_WAKE_WAIT, |progress| {
                 let step = match progress {
-                    Progress::Sending => "Sending the wake up request...",
+                    Progress::Sending => "Sending the wake-up request...",
                     Progress::Retrying(_) => "No answer, retrying...",
-                    Progress::Waiting => "Waiting for the console to be on...",
+                    Progress::Waiting => "Waiting for the console to turn on...",
                     // Details: only the final result matters here.
                     Progress::Warning(_) | Progress::Answer(_) => return,
                 };
@@ -527,8 +527,8 @@ impl Session {
             });
             match &result {
                 Ok(console) => log::debug!("{} is on", console.name()),
-                Err(WakeError::Forbidden) => log::debug!("Wake up from Spotify is not allowed"),
-                Err(WakeError::Failed(e)) => log::debug!("Wake up failed: {e}"),
+                Err(WakeError::Forbidden) => log::debug!("Wake-up from Spotify is not allowed"),
+                Err(WakeError::Failed(e)) => log::debug!("Wake-up failed: {e}"),
             }
             notifier.send(Event::WakeEnded(key, Instant::now(), result));
         });

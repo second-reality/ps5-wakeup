@@ -19,8 +19,8 @@ android {
     defaultConfig {
         applicationId = "io.github.second_reality.ps5wakeup"
         minSdk = 26
-        // From 37, access to the local network needs a permission asked to
-        // the user.
+        // From 37, access to the local network needs a permission requested
+        // from the user.
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"

@@ -45,7 +45,7 @@ eframe = { version = "0.38.1", default-features = false, features = [
 if-addrs = "0.16.0"
 # Details of what is going on, shown by ps5-wakeup-gui.
 log = { version = "0.4.35", features = ["std"] }
-# Parse the getInfo answer, to tell whether the console allows wake up.
+# Parse the getInfo answer, to tell whether the console allows wake-up.
 serde_json = "1.0.157"
 # Build and parse the DNS messages of the mDNS query sent to the console
 # for its Spotify Connect service.

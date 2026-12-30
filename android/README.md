@@ -14,7 +14,7 @@ rustup default stable
 
 Set `ANDROID_HOME` to the folder of the SDK, which is where `sdkmanager`
 installs it and where the build finds it. Add this line to your `~/.bashrc` to
-keep it:
+make it permanent:
 
 ```sh
 export ANDROID_HOME="$HOME/Android/Sdk"

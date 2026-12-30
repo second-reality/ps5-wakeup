@@ -116,11 +116,14 @@ fn show_row(ui: &mut egui::Ui, key: &str, row: &Row, manual: bool) -> Option<Act
             });
         }
         WakeState::Failed(WakeError::Forbidden) => {
-            ui.colored_label(RED, "This console does not allow wake up from Spotify.");
+            ui.colored_label(
+                RED,
+                "This console does not allow being woken up from Spotify.",
+            );
             ui.label(ENABLE_WAKE_HELP);
         }
         WakeState::Failed(WakeError::Failed(e)) => {
-            ui.colored_label(RED, format!("Wake up failed: {e}"));
+            ui.colored_label(RED, format!("Wake-up failed: {e}"));
         }
     }
     action

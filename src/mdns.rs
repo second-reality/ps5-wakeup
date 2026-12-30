@@ -33,7 +33,7 @@ pub struct Service {
 /// Ask the host at `ip` for an instance of `service_type` (e.g.
 /// `_spotify-connect._tcp.local`), waiting at most `timeout`.
 pub fn query(ip: IpAddr, service_type: &str, timeout: Duration) -> io::Result<Option<Service>> {
-    log::debug!("mDNS: ask {ip} for {service_type}");
+    log::debug!("mDNS: asking {ip} for {service_type}");
     let result = query_at(SocketAddr::new(ip, MDNS_PORT), service_type, timeout);
     match &result {
         Ok(Some(service)) => {
@@ -51,7 +51,7 @@ pub fn query(ip: IpAddr, service_type: &str, timeout: Duration) -> io::Result<Op
             );
         }
         Ok(None) => log::debug!("mDNS: no such service found on {ip}"),
-        Err(e) => log::debug!("mDNS: cannot ask {ip}: {e}"),
+        Err(e) => log::debug!("mDNS: cannot query {ip}: {e}"),
     }
     result
 }

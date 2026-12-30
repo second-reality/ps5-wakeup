@@ -89,11 +89,11 @@ fn state(session: &Session) -> Value {
                 WakeState::Running(step) => (Some(*step), None, None),
                 WakeState::Failed(WakeError::Forbidden) => (
                     None,
-                    Some("This console does not allow wake up from Spotify.".to_string()),
+                    Some("This console does not allow being woken up from Spotify.".to_string()),
                     Some(ENABLE_WAKE_HELP),
                 ),
                 WakeState::Failed(WakeError::Failed(e)) => {
-                    (None, Some(format!("Wake up failed: {e}")), None)
+                    (None, Some(format!("Wake-up failed: {e}")), None)
                 }
             };
             json!({
