@@ -9,7 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::net::Ipv4Addr;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
@@ -34,12 +35,56 @@ const RED: Color32 = Color32::from_rgb(218, 72, 72);
 /// What background threads tell the window. Consoles are designated by
 /// their [`key`].
 enum Event {
-    /// Result of a search.
-    Found(Result<Vec<Console>, String>),
+    /// A search ended.
+    Found(SearchResult),
     /// A wake-up goes on.
     Waking(String, &'static str),
     /// A wake-up ended.
     WakeEnded(String, Result<Console, WakeError>),
+}
+
+/// Result of a search.
+#[derive(Default)]
+struct SearchResult {
+    /// Consoles found on the network.
+    consoles: Vec<Console>,
+    /// Why the network could not be searched.
+    error: Option<String>,
+    /// Addresses added by the user, with the console found there.
+    manual: Vec<(Ipv4Addr, Option<Console>)>,
+}
+
+/// Search the network, and ask the console at each address of `manual`, all
+/// at the same time.
+fn search(manual: &[Ipv4Addr]) -> SearchResult {
+    std::thread::scope(|scope| {
+        let queries: Vec<_> = manual
+            .iter()
+            .map(|&ip| (ip, scope.spawn(move || ddp::query(ip, SEARCH_TIMEOUT))))
+            .collect();
+        let (consoles, error) = match ddp::search_all(SEARCH_TIMEOUT) {
+            Ok(consoles) => (consoles, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
+        // An address which cannot be asked is shown as not answering.
+        let manual = queries
+            .into_iter()
+            .map(|(ip, query)| (ip, query.join().ok().and_then(Result::ok).flatten()))
+            .collect();
+        SearchResult {
+            consoles,
+            error,
+            manual,
+        }
+    })
+}
+
+/// What the user asked for in the list.
+enum Action {
+    /// Wake up the console with this key.
+    Wake(String),
+    /// Forget an address added by the user.
+    Remove(Ipv4Addr),
 }
 
 /// Wake-up of a console.
@@ -91,6 +136,8 @@ fn key(console: &Console) -> String {
 #[derive(Default)]
 struct Consoles {
     rows: BTreeMap<String, Row>,
+    /// Addresses added by the user, and whether they were already asked.
+    manual: BTreeMap<Ipv4Addr, bool>,
     /// Whether a first search ended.
     searched: bool,
     /// Why the last search failed.
@@ -102,17 +149,20 @@ impl Consoles {
         match event {
             Event::Found(result) => {
                 self.searched = true;
+                self.error = result.error;
                 for row in self.rows.values_mut() {
                     row.answering = false;
                 }
-                match result {
-                    Ok(consoles) => {
-                        self.error = None;
-                        for console in consoles.into_iter().filter(Console::is_ps5) {
-                            self.update(key(&console), console);
-                        }
+                let mut consoles = result.consoles;
+                for (ip, console) in result.manual {
+                    // Ignore an address removed during the search.
+                    if let Some(asked) = self.manual.get_mut(&ip) {
+                        *asked = true;
+                        consoles.extend(console);
                     }
-                    Err(e) => self.error = Some(e),
+                }
+                for console in consoles.into_iter().filter(Console::is_ps5) {
+                    self.update(key(&console), console);
                 }
             }
             Event::Waking(key, step) => self.set_wake(&key, WakeState::Running(step)),
@@ -145,13 +195,29 @@ impl Consoles {
         }
     }
 
-    /// Show the list. Return the key of the console to wake up, if its
-    /// button was clicked.
-    fn show(&self, ui: &mut egui::Ui) -> Option<String> {
+    /// Add an address typed by the user.
+    fn add_manual(&mut self, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        let ip = text
+            .parse()
+            .map_err(|_| format!("\"{text}\" is not an IP address, like 192.168.1.10"))?;
+        self.manual.entry(ip).or_insert(false);
+        Ok(())
+    }
+
+    /// Forget an address added by the user, and the console found there. It
+    /// comes back if the next search finds it on the network.
+    fn remove_manual(&mut self, ip: Ipv4Addr) {
+        self.manual.remove(&ip);
+        self.rows.retain(|_, row| row.console.ip != ip);
+    }
+
+    /// Show the list. Return what the user clicked on, if anything.
+    fn show(&self, ui: &mut egui::Ui) -> Option<Action> {
         if let Some(e) = &self.error {
             ui.colored_label(RED, format!("Search failed: {e}"));
         }
-        if self.rows.is_empty() {
+        if self.rows.is_empty() && self.manual.is_empty() {
             if !self.searched {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -164,21 +230,42 @@ impl Consoles {
 
         let mut rows: Vec<_> = self.rows.iter().collect();
         rows.sort_by_key(|(_, row)| (row.console.name(), row.console.ip));
-        let mut clicked = None;
-        for (key, row) in rows {
-            ui.group(|ui| {
-                if show_row(ui, row) {
-                    clicked = Some(key.clone());
-                }
-            });
+        let mut action = None;
+        for (key, row) in &rows {
+            let manual = self.manual.contains_key(&row.console.ip);
+            ui.group(|ui| action = show_row(ui, key, row, manual).or(action.take()));
         }
-        clicked
+        // Addresses where no console was found yet.
+        for (&ip, &asked) in &self.manual {
+            if !rows.iter().any(|(_, row)| row.console.ip == ip) {
+                ui.group(|ui| action = show_address(ui, ip, asked).or(action.take()));
+            }
+        }
+        action
     }
 }
 
-/// Show a console. Return whether its button was clicked.
-fn show_row(ui: &mut egui::Ui, row: &Row) -> bool {
-    let mut clicked = false;
+/// Show an address added by the user, where no console was found yet.
+fn show_address(ui: &mut egui::Ui, ip: Ipv4Addr, asked: bool) -> Option<Action> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(ip.to_string()).strong().size(16.0));
+            ui.weak(if asked { "No answer" } else { "Contacting..." });
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Remove").clicked() {
+                action = Some(Action::Remove(ip));
+            }
+        });
+    });
+    action
+}
+
+/// Show a console, whose address was added by the user if `manual`. Return
+/// what was clicked on, if anything.
+fn show_row(ui: &mut egui::Ui, key: &str, row: &Row, manual: bool) -> Option<Action> {
+    let mut action = None;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new(row.console.name()).strong().size(16.0));
@@ -190,7 +277,15 @@ fn show_row(ui: &mut egui::Ui, row: &Row) -> bool {
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let button = egui::Button::new("Wake up");
-            clicked = ui.add_enabled(row.can_wake(), button).clicked();
+            if ui.add_enabled(row.can_wake(), button).clicked() {
+                action = Some(Action::Wake(key.to_string()));
+            }
+            // Not during a wake-up, whose result would be lost.
+            let removable = !matches!(row.wake, WakeState::Running(_));
+            let remove = egui::Button::new("Remove");
+            if manual && ui.add_enabled(removable, remove).clicked() {
+                action = Some(Action::Remove(row.console.ip));
+            }
         });
     });
     match &row.wake {
@@ -209,7 +304,7 @@ fn show_row(ui: &mut egui::Ui, row: &Row) -> bool {
             ui.colored_label(RED, format!("Wake up failed: {e}"));
         }
     }
-    clicked
+    action
 }
 
 struct App {
@@ -217,26 +312,74 @@ struct App {
     events: Receiver<Event>,
     /// Given to the background threads.
     sender: Sender<Event>,
+    /// Give the addresses added by the user to the search thread, which then
+    /// searches again at once.
+    manual: Sender<Vec<Ipv4Addr>>,
+    /// Address being typed.
+    address: String,
+    /// Why the address typed could not be added.
+    address_error: Option<String>,
 }
 
 impl App {
     fn new(ctx: &egui::Context) -> Self {
         let (sender, events) = channel();
-        let search = Notifier::new(ctx, &sender);
+        let (manual, new_addresses) = channel();
+        let notifier = Notifier::new(ctx, &sender);
         std::thread::spawn(move || {
+            let mut addresses = Vec::new();
             loop {
                 let start = Instant::now();
-                let result = ddp::search_all(SEARCH_TIMEOUT).map_err(|e| e.to_string());
-                if !search.send(Event::Found(result)) {
-                    return;
+                notifier.send(Event::Found(search(&addresses)));
+                let pause = REFRESH_INTERVAL.saturating_sub(start.elapsed());
+                match new_addresses.recv_timeout(pause) {
+                    Ok(new) => addresses = new,
+                    Err(RecvTimeoutError::Timeout) => {}
+                    // The window is closed.
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
-                std::thread::sleep(REFRESH_INTERVAL.saturating_sub(start.elapsed()));
             }
         });
         Self {
             consoles: Consoles::default(),
             events,
             sender,
+            manual,
+            address: String::new(),
+            address_error: None,
+        }
+    }
+
+    /// Tell the search thread that the addresses added by the user changed.
+    fn manual_changed(&self) {
+        let addresses = self.consoles.manual.keys().copied().collect();
+        // The search thread only ends with the application.
+        let _ = self.manual.send(addresses);
+    }
+
+    /// Show the field to add an address.
+    fn show_add_address(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut self.address)
+                .hint_text("IP address of a console")
+                .desired_width(180.0);
+            let field = ui.add(field);
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button("Add").clicked() || entered {
+                // To fix a mistake or type another address.
+                field.request_focus();
+                match self.consoles.add_manual(&self.address) {
+                    Ok(()) => {
+                        self.address.clear();
+                        self.address_error = None;
+                        self.manual_changed();
+                    }
+                    Err(e) => self.address_error = Some(e),
+                }
+            }
+        });
+        if let Some(e) = &self.address_error {
+            ui.colored_label(RED, e);
         }
     }
 
@@ -272,18 +415,25 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let clicked = egui::CentralPanel::default()
+        let action = egui::CentralPanel::default()
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| ui.heading(TITLE));
                 ui.add_space(8.0);
+                self.show_add_address(ui);
+                ui.add_space(4.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| self.consoles.show(ui))
                     .inner
             })
             .inner;
-        if let Some(key) = clicked {
-            self.wake(ui.ctx(), key);
+        match action {
+            Some(Action::Wake(key)) => self.wake(ui.ctx(), key),
+            Some(Action::Remove(ip)) => {
+                self.consoles.remove_manual(ip);
+                self.manual_changed();
+            }
+            None => {}
         }
     }
 }
@@ -302,12 +452,11 @@ impl Notifier {
         }
     }
 
-    /// Send `event` and have the window drawn again. Return false if the
-    /// window is closed.
-    fn send(&self, event: Event) -> bool {
-        let sent = self.sender.send(event).is_ok();
+    /// Send `event` and have the window drawn again.
+    fn send(&self, event: Event) {
+        // This only fails once the window is closed.
+        let _ = self.sender.send(event);
         self.ctx.request_repaint();
-        sent
     }
 }
 
@@ -340,6 +489,13 @@ mod tests {
         ddp::parse_answer(ip.parse().unwrap(), answer.as_bytes()).unwrap()
     }
 
+    fn found(consoles: Vec<Console>) -> Event {
+        Event::Found(SearchResult {
+            consoles,
+            ..Default::default()
+        })
+    }
+
     const REST: &str = "620 Server Standby";
     const ON: &str = "200 Ok";
 
@@ -354,7 +510,7 @@ mod tests {
         let mut list = Consoles::default();
         let a = console("A", "192.168.1.10", REST);
         let b = console("B", "192.168.1.11", ON);
-        list.handle(Event::Found(Ok(vec![a, b])));
+        list.handle(found(vec![a, b]));
         assert_eq!(list.rows["A"].status().0, "Rest mode");
         assert!(list.rows["A"].can_wake());
         assert_eq!(list.rows["B"].status().0, "On");
@@ -362,15 +518,18 @@ mod tests {
 
         // A changed address does not make a new console; B is gone.
         let a = console("A", "192.168.1.20", REST);
-        list.handle(Event::Found(Ok(vec![a])));
+        list.handle(found(vec![a]));
         assert_eq!(list.rows.len(), 2);
         assert_eq!(list.rows["A"].console.ip.to_string(), "192.168.1.20");
         assert_eq!(list.rows["B"].status().0, "No answer");
 
-        list.handle(Event::Found(Err("no network".to_string())));
+        list.handle(Event::Found(SearchResult {
+            error: Some("no network".to_string()),
+            ..Default::default()
+        }));
         assert!(!list.rows["A"].can_wake());
         assert!(list.error.is_some());
-        list.handle(Event::Found(Ok(vec![])));
+        list.handle(found(vec![]));
         assert!(list.error.is_none());
     }
 
@@ -379,8 +538,48 @@ mod tests {
         let mut list = Consoles::default();
         let mut ps4 = console("A", "192.168.1.10", REST);
         ps4.fields.retain(|(k, _)| k != "host-type");
-        list.handle(Event::Found(Ok(vec![ps4])));
+        list.handle(found(vec![ps4]));
         assert!(list.searched && list.rows.is_empty());
+    }
+
+    #[test]
+    fn manual_addresses() {
+        let mut list = Consoles::default();
+        for text in ["", "PS5-A", "192.168.1", "192.168.1.300", "fe80::1"] {
+            assert!(list.add_manual(text).is_err(), "{text}");
+        }
+        assert!(list.manual.is_empty());
+
+        // Adding an address twice does nothing.
+        let ip: Ipv4Addr = "192.168.1.10".parse().unwrap();
+        list.add_manual(" 192.168.1.10 ").unwrap();
+        assert!(!list.manual[&ip]);
+        let a = || console("A", "192.168.1.10", REST);
+        let search = |consoles, answer| {
+            Event::Found(SearchResult {
+                consoles,
+                error: None,
+                manual: vec![(ip, answer)],
+            })
+        };
+        list.handle(search(vec![], None));
+        assert!(list.manual[&ip] && list.rows.is_empty());
+        list.add_manual("192.168.1.10").unwrap();
+        assert!(list.manual[&ip]);
+
+        // Found both on the network and at its address: a single console.
+        list.handle(search(vec![a()], Some(a())));
+        assert_eq!(list.rows.len(), 1);
+        assert!(list.rows["A"].can_wake());
+
+        // Removed during a search: its answer does not add it back...
+        list.remove_manual(ip);
+        assert!(list.manual.is_empty() && list.rows.is_empty());
+        list.handle(search(vec![], Some(a())));
+        assert!(list.manual.is_empty() && list.rows.is_empty());
+        // ... unless it is found on the network.
+        list.handle(search(vec![a()], Some(a())));
+        assert_eq!(list.rows.len(), 1);
     }
 
     #[test]
@@ -388,12 +587,12 @@ mod tests {
         let mut list = Consoles::default();
         let rest = || console("A", "192.168.1.10", REST);
         let on = || console("A", "192.168.1.10", ON);
-        list.handle(Event::Found(Ok(vec![rest()])));
+        list.handle(found(vec![rest()]));
 
         // Searches going on meanwhile do not interrupt a wake-up.
         list.handle(Event::Waking("A".to_string(), "step"));
-        list.handle(Event::Found(Ok(vec![])));
-        list.handle(Event::Found(Ok(vec![rest()])));
+        list.handle(found(vec![]));
+        list.handle(found(vec![rest()]));
         assert_eq!(list.rows["A"].wake, WakeState::Running("step"));
         assert!(!list.rows["A"].can_wake());
 
@@ -403,12 +602,12 @@ mod tests {
         assert_eq!(list.rows["A"].wake, WakeState::Idle);
 
         // A failure can be retried, and is forgotten once the console is on.
-        list.handle(Event::Found(Ok(vec![rest()])));
+        list.handle(found(vec![rest()]));
         list.handle(Event::WakeEnded("A".to_string(), Err(WakeError::Forbidden)));
-        list.handle(Event::Found(Ok(vec![rest()])));
+        list.handle(found(vec![rest()]));
         assert_eq!(list.rows["A"].wake, WakeState::Failed(WakeError::Forbidden));
         assert!(list.rows["A"].can_wake());
-        list.handle(Event::Found(Ok(vec![on()])));
+        list.handle(found(vec![on()]));
         assert_eq!(list.rows["A"].wake, WakeState::Idle);
     }
 }
