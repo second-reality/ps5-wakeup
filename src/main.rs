@@ -2,27 +2,27 @@
 //!
 //! 1. Find PS5 consoles in rest mode with the PlayStation Device Discovery
 //!    Protocol (see [`ddp`]): they answer `620 Server Standby`.
-//! 2. Find the Spotify Connect service of those consoles via mDNS,
-//!    equivalent to `avahi-browse -rtp _spotify-connect._tcp`, matching
-//!    them by IP address.
+//! 2. Ask each of those consoles for its Spotify Connect service, with an
+//!    mDNS query sent directly to it (see [`mdns`]).
 //! 3. To wake a console, send its Spotify Connect (ZeroConf) endpoint an
 //!    `addUser` request, as a Spotify client does when it selects the
 //!    console, then poll `getInfo` until the console leaves rest mode.
 
 mod ddp;
+mod mdns;
 
-use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Parser, Subcommand};
-use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 
-const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local.";
-/// How long to wait for consoles to answer the DDP search.
-const CONSOLE_SEARCH_TIMEOUT: Duration = Duration::from_secs(2);
-const DEFAULT_BROWSE_TIMEOUT: Duration = Duration::from_secs(3);
+const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local";
+/// How long to wait for consoles to answer the DDP search, by default.
+const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long to wait for a console to answer the Spotify Connect query.
+/// It is asked directly, so it normally answers at once.
+const SPOTIFY_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout for the whole HTTP request to a console.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Value of the getInfo `availability` field for a console in rest mode.
@@ -140,64 +140,20 @@ impl SpotifyDevice {
     }
 }
 
-impl From<&ResolvedService> for SpotifyDevice {
-    fn from(svc: &ResolvedService) -> Self {
-        let mut addresses: Vec<IpAddr> =
-            svc.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
+impl SpotifyDevice {
+    /// Build the device of the service found on the console at `ip`.
+    fn new(service: mdns::Service, ip: IpAddr) -> Self {
+        let mut addresses = service.addresses;
+        addresses.retain(|a| *a != ip);
         addresses.sort();
-        let txt = svc
-            .get_properties()
-            .iter()
-            .map(|p| (p.key().to_string(), p.val_str().to_string()))
-            .collect();
+        addresses.insert(0, ip);
         Self {
-            // Drop the trailing dot of the fully qualified name, which
-            // only confuses users ("PS5-123.local." -> "PS5-123.local").
-            hostname: svc.get_hostname().trim_end_matches('.').to_string(),
+            hostname: service.hostname,
             addresses,
-            port: svc.get_port(),
-            txt,
+            port: service.port,
+            txt: service.txt,
         }
     }
-}
-
-/// Browse the network for Spotify Connect devices during `timeout`, or
-/// until a device has been found for each address of `wanted`.
-fn discover_spotify_devices(
-    timeout: Duration,
-    wanted: &[IpAddr],
-) -> mdns_sd::Result<Vec<SpotifyDevice>> {
-    let daemon = ServiceDaemon::new()?;
-    let receiver = daemon.browse(SPOTIFY_CONNECT_SERVICE)?;
-
-    // Keyed by fullname so that repeated resolutions of the same instance merge.
-    let mut devices: BTreeMap<String, SpotifyDevice> = BTreeMap::new();
-    let deadline = Instant::now() + timeout;
-
-    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
-        match receiver.recv_timeout(remaining) {
-            Ok(ServiceEvent::ServiceResolved(svc)) => {
-                devices.insert(svc.get_fullname().to_string(), SpotifyDevice::from(&*svc));
-                let all_found = wanted
-                    .iter()
-                    .all(|ip| devices.values().any(|d| d.addresses.contains(ip)));
-                if all_found {
-                    break;
-                }
-            }
-            Ok(ServiceEvent::ServiceRemoved(_, fullname)) => {
-                devices.remove(&fullname);
-            }
-            Ok(_) => {}
-            Err(_) => break, // timeout or daemon gone
-        }
-    }
-
-    // Best effort cleanup; errors here are irrelevant to the result.
-    let _ = daemon.stop_browse(SPOTIFY_CONNECT_SERVICE);
-    let _ = daemon.shutdown();
-
-    Ok(devices.into_values().collect())
 }
 
 /// Extract the `availability` field of a getInfo JSON answer.
@@ -236,12 +192,9 @@ struct Probe {
 }
 
 /// Find PS5 consoles on the network and tell which ones are in rest mode.
-fn find_sleeping_consoles() -> Result<Probe, String> {
-    eprintln!(
-        "Looking for PS5 consoles ({}s)",
-        CONSOLE_SEARCH_TIMEOUT.as_secs_f64()
-    );
-    let consoles: Vec<ddp::Console> = ddp::search_all(CONSOLE_SEARCH_TIMEOUT)
+fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
+    eprintln!("Looking for PS5 consoles ({}s)", timeout.as_secs_f64());
+    let consoles: Vec<ddp::Console> = ddp::search_all(timeout)
         .map_err(|e| format!("console search failed: {e}"))?
         .into_iter()
         .filter(ddp::Console::is_ps5)
@@ -272,36 +225,25 @@ fn find_sleeping_consoles() -> Result<Probe, String> {
 }
 
 /// Find the Spotify Connect device of each console. Consoles without one
-/// are reported and left out.
-fn find_spotify_devices(
-    consoles: Vec<ddp::Console>,
-    timeout: Duration,
-) -> Result<Vec<(ddp::Console, SpotifyDevice)>, String> {
-    eprintln!(
-        "Looking for Spotify Connect devices ({}s)",
-        timeout.as_secs_f64()
-    );
-    let wanted: Vec<IpAddr> = consoles.iter().map(|c| IpAddr::V4(c.ip)).collect();
-    let devices = discover_spotify_devices(timeout, &wanted)
-        .map_err(|e| format!("mDNS browse failed: {e}"))?;
-
+/// are reported and left out. Also return whether a query failed.
+fn find_spotify_devices(consoles: Vec<ddp::Console>) -> (Vec<(ddp::Console, SpotifyDevice)>, bool) {
     let mut found = Vec::new();
+    let mut had_errors = false;
     for console in consoles {
         let ip = IpAddr::V4(console.ip);
-        match devices.iter().find(|d| d.addresses.contains(&ip)) {
-            Some(dev) => {
-                let mut dev = dev.clone();
-                dev.addresses.retain(|a| *a != ip);
-                dev.addresses.insert(0, ip);
-                found.push((console, dev));
-            }
-            None => eprintln!(
+        match mdns::query(ip, SPOTIFY_CONNECT_SERVICE, SPOTIFY_QUERY_TIMEOUT) {
+            Ok(Some(service)) => found.push((console, SpotifyDevice::new(service, ip))),
+            Ok(None) => eprintln!(
                 "warning: {}: no Spotify Connect service found",
                 describe(&console)
             ),
+            Err(e) => {
+                eprintln!("error: {}: mDNS query failed: {e}", describe(&console));
+                had_errors = true;
+            }
         }
     }
-    Ok(found)
+    (found, had_errors)
 }
 
 /// Pick the console to wake among those in rest mode: the one matching
@@ -379,8 +321,8 @@ struct Cli {
 
 #[derive(Args)]
 struct WakeArgs {
-    /// How long to look for Spotify Connect devices (mDNS), in seconds.
-    #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
+    /// How long to look for PS5 consoles on the network, in seconds.
+    #[arg(short, long, default_value_t = DEFAULT_SEARCH_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
     timeout: f64,
     /// Console to wake: name (e.g. PS5-017) or IP address.
     /// Optional when a single console in rest mode is found.
@@ -396,8 +338,8 @@ enum Command {
     /// Search the local network for PS5 consoles in rest mode and their
     /// Spotify Connect service.
     FindConsole {
-        /// How long to look for Spotify Connect devices (mDNS), in seconds.
-        #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
+        /// How long to look for PS5 consoles on the network, in seconds.
+        #[arg(short, long, default_value_t = DEFAULT_SEARCH_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
         timeout: f64,
     },
     /// Wake up a PS5 console in rest mode (default command).
@@ -430,13 +372,13 @@ fn parse_timeout(value: &str) -> Result<f64, String> {
 }
 
 fn cmd_find_console(timeout: Duration) -> Result<(), String> {
-    let sleeping = find_sleeping_consoles()?.sleeping;
+    let sleeping = find_sleeping_consoles(timeout)?.sleeping;
     if sleeping.is_empty() {
         return Ok(());
     }
 
-    let mut had_errors = false;
-    for (console, dev) in find_spotify_devices(sleeping, timeout)? {
+    let (devices, mut had_errors) = find_spotify_devices(sleeping);
+    for (console, dev) in devices {
         println!("{}", describe(&console));
         for (k, v) in &console.fields {
             println!("  ddp      = {k}:{v}");
@@ -465,16 +407,14 @@ fn cmd_find_console(timeout: Duration) -> Result<(), String> {
 fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
     let timeout = Duration::from_secs_f64(args.timeout);
     let wait = Duration::from_secs_f64(args.wait);
-    let probe = find_sleeping_consoles()?;
+    let probe = find_sleeping_consoles(timeout)?;
     let Some(console) = select_console(probe.sleeping, &probe.awake, args.console.as_deref())?
     else {
         // Nothing to wake up; find_sleeping_consoles() already told so.
         return Ok(());
     };
-    let Some((console, dev)) = find_spotify_devices(vec![console], timeout)?
-        .into_iter()
-        .next()
-    else {
+    let (devices, _) = find_spotify_devices(vec![console]);
+    let Some((console, dev)) = devices.into_iter().next() else {
         return Err("cannot wake the console without Spotify Connect".to_string());
     };
 
@@ -595,6 +535,24 @@ mod tests {
     fn url_ipv6_and_relative_cpath() {
         let dev = device(vec!["fd00::1".parse().unwrap()], 1234, Some("zc"));
         assert_eq!(dev.endpoint_url().unwrap(), "http://[fd00::1]:1234/zc");
+    }
+
+    #[test]
+    fn url_uses_answering_address() {
+        let ip: IpAddr = "192.168.1.10".parse().unwrap();
+        let others: Vec<IpAddr> = vec!["10.0.0.1".parse().unwrap(), "fe80::1".parse().unwrap()];
+        for addresses in [vec![], others.clone(), vec![others[0], ip, others[1]]] {
+            let service = mdns::Service {
+                instance: "SpZc-123._spotify-connect._tcp.local".into(),
+                hostname: "PS5-123.local".into(),
+                port: 1234,
+                txt: vec![("CPath".into(), "/zc".into())],
+                addresses,
+            };
+            let dev = SpotifyDevice::new(service, ip);
+            assert_eq!(dev.endpoint_url().unwrap(), "http://192.168.1.10:1234/zc");
+            assert_eq!(dev.addresses.iter().filter(|a| **a == ip).count(), 1);
+        }
     }
 
     #[test]
@@ -742,7 +700,7 @@ mod tests {
 
         let cli = Cli::try_parse_from(["ps5-wakeup"]).unwrap();
         assert!(cli.command.is_none());
-        assert_eq!(cli.wake.timeout, DEFAULT_BROWSE_TIMEOUT.as_secs_f64());
+        assert_eq!(cli.wake.timeout, DEFAULT_SEARCH_TIMEOUT.as_secs_f64());
 
         let cli = Cli::try_parse_from(["ps5-wakeup", "-c", "PS5-A", "-w", "10"]).unwrap();
         assert!(cli.command.is_none());
