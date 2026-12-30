@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// UDP port PS5 consoles listen on for DDP requests.
@@ -89,27 +89,86 @@ pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     })
 }
 
-/// Broadcast a search on the local network and return every console
+/// Broadcast a search on every network interface and return every console
 /// answering within `timeout`.
+///
+/// The system sends a broadcast through a single interface, the one of the
+/// default route, unless the socket is bound to the address of another one:
+/// run a search from each local address, all at the same time.
 pub fn search_all(timeout: Duration) -> io::Result<Vec<Console>> {
-    search(
-        SocketAddrV4::new(Ipv4Addr::BROADCAST, PS5_PORT),
-        timeout,
-        false,
-    )
+    let dest = SocketAddrV4::new(Ipv4Addr::BROADCAST, PS5_PORT);
+    let locals = local_addresses()?;
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let searches: Vec<_> = locals
+            .iter()
+            .map(|&local| scope.spawn(move || search(local, dest, timeout, false)))
+            .collect();
+        searches
+            .into_iter()
+            .map(|search| search.join().expect("search thread panicked"))
+            .collect()
+    });
+    merge(results)
+}
+
+/// IPv4 address of each network interface, except loopback. If there is
+/// none, return the unspecified address: the system picks the interface.
+fn local_addresses() -> io::Result<Vec<Ipv4Addr>> {
+    let mut locals: Vec<Ipv4Addr> = if_addrs::get_if_addrs()?
+        .into_iter()
+        .filter_map(|interface| match interface.ip() {
+            IpAddr::V4(ip) if !ip.is_loopback() => Some(ip),
+            _ => None,
+        })
+        .collect();
+    if locals.is_empty() {
+        locals.push(Ipv4Addr::UNSPECIFIED);
+    }
+    Ok(locals)
+}
+
+/// Merge the results of several searches, keeping each console once. Some
+/// interfaces may not be usable: only fail if every search failed.
+fn merge(results: Vec<io::Result<Vec<Console>>>) -> io::Result<Vec<Console>> {
+    let mut found: BTreeMap<Ipv4Addr, Console> = BTreeMap::new();
+    let mut any_success = false;
+    let mut error = None;
+    for result in results {
+        match result {
+            Ok(consoles) => {
+                any_success = true;
+                found.extend(consoles.into_iter().map(|c| (c.ip, c)));
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    match error {
+        Some(e) if !any_success => Err(e),
+        _ => Ok(found.into_values().collect()),
+    }
 }
 
 /// Ask the console at `ip` for its state, waiting at most `timeout`.
 pub fn query(ip: Ipv4Addr, timeout: Duration) -> io::Result<Option<Console>> {
-    let found = search(SocketAddrV4::new(ip, PS5_PORT), timeout, true)?;
+    let found = search(
+        Ipv4Addr::UNSPECIFIED,
+        SocketAddrV4::new(ip, PS5_PORT),
+        timeout,
+        true,
+    )?;
     Ok(found.into_iter().next())
 }
 
-/// Send `SRCH` requests to `dest` until `timeout`, or until the first
-/// answer of `dest` itself if `first_only`, and collect the answers (one
-/// per console).
-fn search(dest: SocketAddrV4, timeout: Duration, first_only: bool) -> io::Result<Vec<Console>> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+/// Send `SRCH` requests from the `local` address to `dest` until `timeout`,
+/// or until the first answer of `dest` itself if `first_only`, and collect
+/// the answers (one per console).
+fn search(
+    local: Ipv4Addr,
+    dest: SocketAddrV4,
+    timeout: Duration,
+    first_only: bool,
+) -> io::Result<Vec<Console>> {
+    let socket = UdpSocket::bind((local, 0))?;
     socket.set_broadcast(true)?;
     let request =
         format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{PROTOCOL_VERSION}\n");
@@ -196,10 +255,39 @@ mod tests {
     }
 
     #[test]
+    fn merge_searches() {
+        let console = |last| {
+            let ip = Ipv4Addr::new(192, 168, 1, last);
+            parse_answer(ip, STANDBY.as_bytes()).unwrap()
+        };
+        let error = || Err(io::Error::from(ErrorKind::NetworkUnreachable));
+        let ips = |results| -> Vec<u8> {
+            let found = merge(results).unwrap();
+            found.iter().map(|c| c.ip.octets()[3]).collect()
+        };
+
+        // A console found through two interfaces is only kept once.
+        let results = vec![Ok(vec![console(2)]), Ok(vec![console(1), console(2)])];
+        assert_eq!(ips(results), [1, 2]);
+        // An unusable interface does not hide the result of the others.
+        assert_eq!(ips(vec![Ok(vec![console(1)]), error()]), [1]);
+        assert!(ips(vec![error(), Ok(vec![])]).is_empty());
+        assert!(merge(vec![error(), error()]).is_err());
+    }
+
+    #[test]
     fn send_error_is_reported() {
         // Port 0 is not a valid destination.
         let dest = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
-        assert!(search(dest, Duration::from_millis(50), false).is_err());
+        assert!(
+            search(
+                Ipv4Addr::UNSPECIFIED,
+                dest,
+                Duration::from_millis(50),
+                false
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -213,6 +301,7 @@ mod tests {
             String::from_utf8(buf[..n].to_vec()).unwrap()
         });
         let found = search(
+            Ipv4Addr::UNSPECIFIED,
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
             Duration::from_secs(2),
             true,
@@ -241,6 +330,7 @@ mod tests {
             responder.send_to(STANDBY.as_bytes(), from).unwrap();
         });
         let found = search(
+            Ipv4Addr::UNSPECIFIED,
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
             Duration::from_secs(2),
             true,
