@@ -6,6 +6,9 @@
 //! 2. Query each console's Spotify Connect (ZeroConf) HTTP endpoint,
 //!    equivalent to `curl 'http://<ip>:<port><CPath>?action=getInfo'`, and
 //!    keep the consoles in rest mode (`availability` = `SLEEP`).
+//! 3. To wake a console, send it a ZeroConf `addUser` request, as a Spotify
+//!    client does when it selects the console, then poll `getInfo` until the
+//!    console leaves rest mode.
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -23,6 +26,19 @@ const DEFAULT_BROWSE_TIMEOUT: Duration = Duration::from_secs(3);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Value of the getInfo `availability` field for a console in rest mode.
 const AVAILABILITY_SLEEP: &str = "SLEEP";
+
+/// How long to wait for a console to leave rest mode after `addUser`.
+const DEFAULT_WAKE_WAIT: Duration = Duration::from_secs(30);
+/// Delay between two `getInfo` polls while waiting for the console to wake.
+const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Name and identifier this tool presents itself with in `addUser`.
+const CLIENT_DEVICE_NAME: &str = "ps5-wakeup";
+/// 40 hexadecimal digits, like the ids Spotify clients send
+/// ("ps5-wakeup" in ASCII, zero padded).
+const CLIENT_DEVICE_ID: &str = "7073352d77616b65757000000000000000000000";
+/// ZeroConf protocol version sent in `addUser`.
+const ZEROCONF_VERSION: &str = "2.7.1";
 
 /// Like the standard `println!`, but ignore write errors instead of
 /// panicking: a closed output (e.g. `ps5-wakeup | head -1`) must not stop
@@ -93,6 +109,43 @@ impl SpotifyDevice {
             .call()
             .and_then(|mut resp| resp.body_mut().read_to_string())
             .map_err(|e| format!("GET {url}: {e}"))
+    }
+
+    /// Send a ZeroConf `addUser` request and return the raw body.
+    ///
+    /// We have no Spotify credentials, so the login fields are empty: the
+    /// request only serves to make the console come out of rest mode.
+    fn add_user(&self) -> Result<String, String> {
+        let url = self.endpoint_url()?;
+        http_agent()
+            .post(&url)
+            .send_form([
+                ("action", "addUser"),
+                ("userName", ""),
+                ("blob", ""),
+                ("clientKey", ""),
+                ("tokenType", "default"),
+                ("loginId", ""),
+                ("deviceName", CLIENT_DEVICE_NAME),
+                ("deviceId", CLIENT_DEVICE_ID),
+                ("version", ZEROCONF_VERSION),
+            ])
+            .and_then(|mut resp| resp.body_mut().read_to_string())
+            .map_err(|e| format!("POST {url}: {e}"))
+    }
+
+    /// Whether `name` designates this device: its hostname (with or without
+    /// the `.local.` suffix), its instance name or one of its addresses.
+    fn matches(&self, name: &str) -> bool {
+        let host = self.hostname.trim_end_matches('.');
+        let short_host = host.strip_suffix(".local").unwrap_or(host);
+        let name_trimmed = name.trim_end_matches('.');
+        name_trimmed.eq_ignore_ascii_case(host)
+            || name_trimmed.eq_ignore_ascii_case(short_host)
+            || name == self.instance
+            || name
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| self.addresses.contains(&ip))
     }
 
     /// Short human readable description: instance, hostname and address.
@@ -241,6 +294,59 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
     Ok(probe)
 }
 
+/// Pick the console to wake among those in rest mode: the one matching
+/// `name` if given, else the only one found.
+fn select_console(
+    sleeping: Vec<SpotifyDevice>,
+    name: Option<&str>,
+) -> Result<SpotifyDevice, String> {
+    let list = |devs: &[SpotifyDevice]| {
+        devs.iter()
+            .map(|d| format!("\n  {}", d.describe()))
+            .collect::<String>()
+    };
+    match name {
+        Some(name) => {
+            let all = list(&sleeping);
+            let mut matching: Vec<_> = sleeping.into_iter().filter(|d| d.matches(name)).collect();
+            if matching.len() > 1 {
+                return Err(format!(
+                    "several consoles in rest mode match \"{name}\", choose one by IP address:{}",
+                    list(&matching)
+                ));
+            }
+            matching.pop().ok_or_else(|| {
+                format!("no console in rest mode matches \"{name}\", candidates:{all}")
+            })
+        }
+        None if sleeping.len() == 1 => Ok(sleeping.into_iter().next().unwrap()),
+        None => Err(format!(
+            "several consoles in rest mode, choose one with --console:{}",
+            list(&sleeping)
+        )),
+    }
+}
+
+/// Poll `getInfo` until the console leaves rest mode or `wait` expires.
+/// Errors are tolerated: the console may not answer while it wakes up.
+fn wait_awake(dev: &SpotifyDevice, wait: Duration) -> Result<String, String> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let last = match dev.get_info().and_then(|body| availability(&body)) {
+            Ok(a) if a != AVAILABILITY_SLEEP => return Ok(a),
+            Ok(a) => format!("availability = \"{a}\""),
+            Err(e) => e,
+        };
+        if Instant::now() + WAKE_POLL_INTERVAL > deadline {
+            return Err(format!(
+                "console did not wake up within {:.0}s (last state: {last})",
+                wait.as_secs_f64()
+            ));
+        }
+        std::thread::sleep(WAKE_POLL_INTERVAL);
+    }
+}
+
 /// Wake up a PS5 in rest mode through Spotify Connect.
 #[derive(Parser)]
 #[command(version, about)]
@@ -256,6 +362,19 @@ enum Command {
         /// How long to browse the network, in seconds.
         #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
         timeout: f64,
+    },
+    /// Wake up a PS5 console in rest mode.
+    WakeConsole {
+        /// How long to browse the network, in seconds.
+        #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
+        timeout: f64,
+        /// Console to wake: hostname, instance name or IP address.
+        /// Optional when a single console in rest mode is found.
+        #[arg(short, long, value_name = "NAME|IP")]
+        console: Option<String>,
+        /// How long to wait for the console to leave rest mode, in seconds.
+        #[arg(short, long, default_value_t = DEFAULT_WAKE_WAIT.as_secs_f64(), value_parser = parse_secs)]
+        wait: f64,
     },
 }
 
@@ -292,9 +411,44 @@ fn cmd_find_console(timeout: Duration) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_wake_console(
+    timeout: Duration,
+    console: Option<&str>,
+    wait: Duration,
+) -> Result<(), String> {
+    let probe = find_sleeping_consoles(timeout, false)?;
+    let dev = select_console(probe.sleeping, console)?;
+
+    println!("Waking up {}...", dev.describe());
+    // The console may answer with an error status since we send no
+    // credentials, or drop the connection while waking: only the
+    // availability polled afterwards tells whether it worked.
+    match dev.add_user() {
+        Ok(body) => println!("  addUser  = {body}"),
+        Err(e) => eprintln!("warning: {e}"),
+    }
+
+    println!(
+        "Waiting up to {:.0}s for the console to leave rest mode...",
+        wait.as_secs_f64()
+    );
+    let a = wait_awake(&dev, wait)?;
+    println!("  => console is awake (availability = \"{a}\")");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::FindConsole { timeout } => cmd_find_console(Duration::from_secs_f64(timeout)),
+        Command::WakeConsole {
+            timeout,
+            console,
+            wait,
+        } => cmd_wake_console(
+            Duration::from_secs_f64(timeout),
+            console.as_deref(),
+            Duration::from_secs_f64(wait),
+        ),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -404,6 +558,81 @@ mod tests {
                 .unwrap()
                 .starts_with("GET /zc/0?action=getInfo HTTP/1.1")
         );
+    }
+
+    #[test]
+    fn add_user_over_http() {
+        let (port, server) = serve_once(r#"{"status":203}"#);
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc/0"));
+        assert_eq!(dev.add_user().unwrap(), r#"{"status":203}"#);
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /zc/0 HTTP/1.1"), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-type: application/x-www-form-urlencoded"),
+            "{request}"
+        );
+        assert!(request.contains("action=addUser&"), "{request}");
+        assert!(
+            request.contains(&format!("deviceId={CLIENT_DEVICE_ID}")),
+            "{request}"
+        );
+    }
+
+    #[test]
+    fn client_device_id_format() {
+        assert_eq!(CLIENT_DEVICE_ID.len(), 40);
+        assert!(CLIENT_DEVICE_ID.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn console_matching() {
+        let dev = device(vec!["192.168.1.10".parse().unwrap()], 1, Some("/zc"));
+        for name in [
+            "PS5-123.local.",
+            "PS5-123.local",
+            "ps5-123",
+            "PS5",
+            "192.168.1.10",
+        ] {
+            assert!(dev.matches(name), "{name}");
+        }
+        for name in ["PS5-124", "192.168.1.11", "local"] {
+            assert!(!dev.matches(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn console_selection_ambiguous_name() {
+        let a = device(vec!["192.168.1.10".parse().unwrap()], 1, Some("/zc"));
+        let b = device(vec!["192.168.1.11".parse().unwrap()], 1, Some("/zc"));
+        let consoles = vec![a, b];
+        let err = select_console(consoles.clone(), Some("PS5-123")).unwrap_err();
+        assert!(
+            err.contains("192.168.1.10") && err.contains("192.168.1.11"),
+            "{err}"
+        );
+        assert!(select_console(consoles, Some("192.168.1.11")).is_ok());
+    }
+
+    #[test]
+    fn console_selection() {
+        let mut a = device(vec!["192.168.1.10".parse().unwrap()], 1, Some("/zc"));
+        a.hostname = "PS5-A.local.".into();
+        let mut b = a.clone();
+        b.hostname = "PS5-B.local.".into();
+        b.addresses = vec!["192.168.1.11".parse().unwrap()];
+
+        // A single console is picked without a name.
+        let only = select_console(vec![a.clone()], None).unwrap();
+        assert_eq!(only.hostname, "PS5-A.local.");
+        // Several consoles require a name.
+        let err = select_console(vec![a.clone(), b.clone()], None).unwrap_err();
+        assert!(err.contains("--console"), "{err}");
+        let picked = select_console(vec![a.clone(), b.clone()], Some("192.168.1.11")).unwrap();
+        assert_eq!(picked.hostname, "PS5-B.local.");
+        assert!(select_console(vec![a, b], Some("PS5-C")).is_err());
     }
 
     #[test]
