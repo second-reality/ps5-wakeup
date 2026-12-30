@@ -87,6 +87,10 @@ setting given in [Requirements](#requirements).
 answer the query about Spotify Connect, sent to its UDP port 5353. A console
 which just entered rest mode may not answer yet: try again a bit later.
 
+**`cannot wake ...: GET http://...`**: the console was found, but its Spotify
+Connect service did not answer the `getInfo` request. This may also happen when
+it just entered rest mode: try again a bit later.
+
 **`console did not wake up within 60s`**: the request was sent, but the console
 did not report being on. Try a longer `--wait`.
 
