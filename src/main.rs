@@ -79,6 +79,10 @@ struct Probe {
 fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
     eprintln!("Looking for PS5 consoles ({}s)", timeout.as_secs_f64());
     let found = ddp::search_all(timeout).map_err(|e| format!("console search failed: {e}"))?;
+    // Even if consoles are found: the one wanted may be on this interface.
+    for (ip, e) in &found.errors {
+        eprintln!("warning: cannot search from {ip}: {e}");
+    }
     let consoles: Vec<ddp::Console> = found
         .consoles
         .into_iter()
@@ -86,9 +90,6 @@ fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
         .collect();
 
     if consoles.is_empty() {
-        for (ip, e) in &found.errors {
-            eprintln!("warning: cannot search from {ip}: {e}");
-        }
         return Err("no PS5 console found on the network".to_string());
     }
     Ok(sort_consoles(consoles))
