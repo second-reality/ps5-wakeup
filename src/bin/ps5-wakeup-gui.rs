@@ -531,6 +531,7 @@ impl App {
             let result = wake(&console, DEFAULT_WAKE_WAIT, |progress| {
                 let step = match progress {
                     Progress::Sending => "Sending the wake up request...",
+                    Progress::Retrying(_) => "No answer to the request, retrying...",
                     Progress::Waiting => "Waiting for the console to be on...",
                     // Details: only the final result matters here.
                     Progress::Warning(_) | Progress::Answer(_) => return,

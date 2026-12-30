@@ -305,6 +305,7 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
 
     let result = wake(&console, wait, |progress| match progress {
         Progress::Warning(e) => eprintln!("warning: {e}"),
+        Progress::Retrying(e) => eprintln!("warning: {e}, retrying"),
         Progress::Sending => println!("Waking up {}...", describe(&console)),
         Progress::Answer(body) => println!("  addUser  = {body}"),
         Progress::Waiting => println!(
