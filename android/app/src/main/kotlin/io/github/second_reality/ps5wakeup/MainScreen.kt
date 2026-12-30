@@ -1,6 +1,10 @@
 package io.github.second_reality.ps5wakeup
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -71,6 +75,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 @Composable
 fun MainScreen(state: State) {
     var showLog by rememberSaveable { mutableStateOf(false) }
+    val requestNotifications = rememberNotificationRequest()
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(title = { Text(stringResource(R.string.title)) })
@@ -87,7 +92,12 @@ fun MainScreen(state: State) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item { SearchState(state) }
-                items(state.consoles, key = { "console ${it.key}" }) { ConsoleCard(it) }
+                items(state.consoles, key = { "console ${it.key}" }) {
+                    ConsoleCard(it) {
+                        Native.wake(it.key)
+                        requestNotifications()
+                    }
+                }
                 items(state.addresses, key = { "address ${it.ip}" }) { AddressCard(it) }
             }
             if (showLog) Messages(state.messages, Modifier.weight(1f))
@@ -157,8 +167,28 @@ private fun SearchState(state: State) {
     }
 }
 
+/**
+ * Return a function which asks to allow notifications, if needed: one is shown
+ * during a wake-up. Android ignores it once the user refused twice.
+ */
 @Composable
-private fun ConsoleCard(console: Console) {
+private fun rememberNotificationRequest(): () -> Unit {
+    val context = LocalContext.current
+    // Whatever the answer is, the wake-up goes on.
+    val launcher = rememberLauncherForActivityResult(RequestPermission()) {}
+    return {
+        // Always allowed before Android 13.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+@Composable
+private fun ConsoleCard(console: Console, onWake: () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +203,7 @@ private fun ConsoleCard(console: Console) {
                         enabled = console.canRemove,
                     ) { Text("Remove") }
                 }
-                Button(onClick = { Native.wake(console.key) }, enabled = console.canWake) {
+                Button(onClick = onWake, enabled = console.canWake) {
                     Text("Wake up")
                 }
             }
