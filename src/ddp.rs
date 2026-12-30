@@ -16,9 +16,11 @@
 //! The status is `620 Server Standby` in rest mode and `200 Ok` when on.
 
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
+
+use crate::net::no_answer_yet;
 
 /// UDP port PS5 consoles listen on for DDP requests.
 pub const PS5_PORT: u16 = 9302;
@@ -204,12 +206,7 @@ fn search(
                 }
             }
             Ok(_) => {}
-            // Interrupted: the process was suspended then resumed.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) => {}
+            Err(e) if no_answer_yet(&e) => {}
             Err(e) => return Err(e),
         }
     }
@@ -221,6 +218,8 @@ fn search(
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
+
     use super::*;
 
     const STANDBY: &str = "HTTP/1.1 620 Server Standby\nhost-id:904748268AAD\nhost-type:PS5\nhost-name:PS5-017\nhost-request-port:997\ndevice-discovery-protocol-version:00030010\nsystem-version:14420001\n";

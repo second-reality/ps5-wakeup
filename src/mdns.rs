@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 use simple_dns::rdata::RData;
 use simple_dns::{CLASS, Name, Packet, Question, TYPE};
 
+use crate::net::no_answer_yet;
+
 const MDNS_PORT: u16 = 5353;
 /// UDP is lossy: repeat the query at this interval while waiting.
 const RESEND_INTERVAL: Duration = Duration::from_millis(500);
@@ -102,12 +104,7 @@ fn query_at(
                 Answer::Nothing => {}
             },
             Ok(_) => {} // not from the host we asked
-            // Interrupted: the process was suspended then resumed.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) => {}
+            Err(e) if no_answer_yet(&e) => {}
             Err(e) => return Err(e),
         }
     }

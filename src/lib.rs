@@ -8,6 +8,7 @@
 pub mod config;
 pub mod ddp;
 pub mod mdns;
+mod net;
 pub mod session;
 pub mod spotify;
 pub mod wake;
