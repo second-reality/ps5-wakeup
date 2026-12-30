@@ -13,6 +13,16 @@ gui = ["dep:eframe"]
 name = "ps5-wakeup-gui"
 required-features = ["gui"]
 
+# Make release programs as small as possible.
+[profile.release]
+# Optimize for size instead of speed.
+opt-level = "z"
+# Optimize all crates together, to remove more unused code.
+lto = "fat"
+codegen-units = 1
+# Remove symbols, only useful to debug.
+strip = true
+
 # Only pure Rust crates: no wrapper around a C library.
 [dependencies]
 # Command line parsing.
