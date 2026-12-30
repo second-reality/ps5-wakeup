@@ -62,6 +62,7 @@ macro_rules! eprintln {
 #[derive(Debug, Clone)]
 struct SpotifyDevice {
     instance: String,
+    /// Hostname, without the trailing dot, e.g. `PS5-123.local`.
     hostname: String,
     /// Sorted, IPv4 addresses first.
     addresses: Vec<IpAddr>,
@@ -137,7 +138,7 @@ impl SpotifyDevice {
     /// Whether `name` designates this device: its hostname (with or without
     /// the `.local.` suffix), its instance name or one of its addresses.
     fn matches(&self, name: &str) -> bool {
-        let host = self.hostname.trim_end_matches('.');
+        let host = self.hostname.as_str();
         let short_host = host.strip_suffix(".local").unwrap_or(host);
         let name_trimmed = name.trim_end_matches('.');
         name_trimmed.eq_ignore_ascii_case(host)
@@ -146,12 +147,6 @@ impl SpotifyDevice {
             || name
                 .parse::<IpAddr>()
                 .is_ok_and(|ip| self.addresses.contains(&ip))
-    }
-
-    /// Hostname without the trailing dot of the fully qualified name,
-    /// e.g. `PS5-123.local`.
-    fn host(&self) -> &str {
-        self.hostname.trim_end_matches('.')
     }
 
     /// Short human readable description: instance, hostname and address.
@@ -180,7 +175,9 @@ impl From<&ResolvedService> for SpotifyDevice {
             .collect();
         Self {
             instance: mdns_sd::instance_name_unescaped(instance),
-            hostname: svc.get_hostname().to_string(),
+            // Drop the trailing dot of the fully qualified name, which
+            // only confuses users ("PS5-123.local." -> "PS5-123.local").
+            hostname: svc.get_hostname().trim_end_matches('.').to_string(),
             addresses,
             port: svc.get_port(),
             txt,
@@ -284,11 +281,11 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
         });
         match result {
             Ok(a) if a == AVAILABILITY_SLEEP => {
-                println!("  {} is in rest mode", dev.host());
+                println!("  {} is in rest mode", dev.hostname);
                 probe.sleeping.push(dev);
             }
             Ok(_) => {
-                println!("  {} is not in rest mode, discarded", dev.host());
+                println!("  {} is not in rest mode, discarded", dev.hostname);
                 probe.awake.push(dev);
             }
             Err(e) => {
@@ -458,7 +455,7 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
         wait.as_secs_f64()
     );
     wait_awake(&dev, wait)?;
-    println!("  {} is awake", dev.host());
+    println!("  {} is awake", dev.hostname);
     Ok(())
 }
 
@@ -490,7 +487,7 @@ mod tests {
     fn device(addresses: Vec<IpAddr>, port: u16, cpath: Option<&str>) -> SpotifyDevice {
         SpotifyDevice {
             instance: "PS5".into(),
-            hostname: "PS5-123.local.".into(),
+            hostname: "PS5-123.local".into(),
             addresses,
             port,
             txt: cpath
@@ -640,21 +637,21 @@ mod tests {
     #[test]
     fn console_selection() {
         let mut a = device(vec!["192.168.1.10".parse().unwrap()], 1, Some("/zc"));
-        a.hostname = "PS5-A.local.".into();
+        a.hostname = "PS5-A.local".into();
         let mut b = a.clone();
-        b.hostname = "PS5-B.local.".into();
+        b.hostname = "PS5-B.local".into();
         b.addresses = vec!["192.168.1.11".parse().unwrap()];
 
         // A single console is picked without a name.
         let only = select_console(vec![a.clone()], &[], None).unwrap().unwrap();
-        assert_eq!(only.hostname, "PS5-A.local.");
+        assert_eq!(only.hostname, "PS5-A.local");
         // Several consoles require a name.
         let err = select_console(vec![a.clone(), b.clone()], &[], None).unwrap_err();
         assert!(err.contains("--console"), "{err}");
         let picked = select_console(vec![a.clone(), b.clone()], &[], Some("192.168.1.11"))
             .unwrap()
             .unwrap();
-        assert_eq!(picked.hostname, "PS5-B.local.");
+        assert_eq!(picked.hostname, "PS5-B.local");
         assert!(select_console(vec![a.clone(), b.clone()], &[], Some("PS5-C")).is_err());
 
         // Nothing to wake: no console in rest mode, or the one asked for is
