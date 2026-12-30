@@ -3,7 +3,13 @@ name = "ps5-wakeup"
 version = "0.1.0"
 edition = "2024"
 
+# Only pure Rust crates: no wrapper around a C library.
 [dependencies]
+# Command line parsing.
 clap = { version = "4.6.10", features = ["derive"] }
+# Build and parse the DNS messages of the mDNS query sent to the console
+# for its Spotify Connect service.
 simple-dns = "0.13.1"
+# HTTP client for the Spotify Connect requests (getInfo, addUser). TLS is
+# disabled: consoles only speak plain HTTP on the local network.
 ureq = { version = "3.6.1", default-features = false }
