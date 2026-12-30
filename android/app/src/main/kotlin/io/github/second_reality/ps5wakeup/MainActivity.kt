@@ -20,19 +20,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        started++
         Native.pause(false)
     }
 
     override fun onStop() {
         super.onStop()
-        // Not when the window is only created again, for example by a rotation.
-        if (!isChangingConfigurations) Native.pause(true)
+        started--
+        // Not when the window is only created again, for example by a rotation,
+        // nor when another one is visible: it may start before this one stops.
+        if (started == 0 && !isChangingConfigurations) Native.pause(true)
     }
 
     /** Lives as long as the process, like the native library. */
     companion object {
         private var state by mutableStateOf(State())
         private var following = false
+
+        /** Number of windows started and not stopped. */
+        private var started = 0
 
         /** Follow the state given by the native library, in a thread. */
         private fun follow() {
