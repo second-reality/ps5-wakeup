@@ -2,8 +2,11 @@
 //!
 //! Step 1: discover Spotify Connect devices on the local network via mDNS,
 //! equivalent to `avahi-browse -rtp _spotify-connect._tcp`.
+//! Step 2: query each console's Spotify Connect (ZeroConf) HTTP endpoint,
+//! equivalent to `curl 'http://<ip>:<port><CPath>?action=getInfo'`.
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -14,6 +17,8 @@ const SPOTIFY_CONNECT_SERVICE: &str = "_spotify-connect._tcp.local.";
 /// mDNS hostname prefix advertised by PS5 consoles.
 const PS5_HOSTNAME_PREFIX: &str = "PS5-";
 const DEFAULT_BROWSE_TIMEOUT: Duration = Duration::from_secs(3);
+/// Timeout for the whole HTTP request to a console.
+const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Like the standard `println!`, but ignore write errors instead of
 /// panicking: a closed output (e.g. `ps5-wakeup | head -1`) must not stop
@@ -38,7 +43,8 @@ macro_rules! eprintln {
 struct SpotifyDevice {
     instance: String,
     hostname: String,
-    addresses: Vec<String>,
+    /// Sorted, IPv4 addresses first.
+    addresses: Vec<IpAddr>,
     port: u16,
     txt: Vec<(String, String)>,
 }
@@ -46,6 +52,40 @@ struct SpotifyDevice {
 impl SpotifyDevice {
     fn is_ps5(&self) -> bool {
         self.hostname.starts_with(PS5_HOSTNAME_PREFIX)
+    }
+
+    /// Look up a TXT record value (keys are case-insensitive, RFC 6763).
+    fn txt_value(&self, key: &str) -> Option<&str> {
+        self.txt
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// URL of the Spotify Connect ZeroConf endpoint, built from the first
+    /// address, the service port and the `CPath` TXT record.
+    fn zeroconf_url(&self) -> Result<String, String> {
+        let ip = *self.addresses.first().ok_or("no address resolved")?;
+        let cpath = self.txt_value("CPath").ok_or("no CPath TXT record")?;
+        let sep = if cpath.starts_with('/') { "" } else { "/" };
+        let addr = SocketAddr::new(ip, self.port);
+        Ok(format!("http://{addr}{sep}{cpath}?action=getInfo"))
+    }
+
+    /// Query the console's ZeroConf `getInfo` action and return the raw body.
+    fn get_info(&self) -> Result<String, String> {
+        let url = self.zeroconf_url()?;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(HTTP_TIMEOUT))
+            // Consoles are on the local network: ignore http_proxy.
+            .proxy(None)
+            .build()
+            .into();
+        agent
+            .get(&url)
+            .call()
+            .and_then(|mut resp| resp.body_mut().read_to_string())
+            .map_err(|e| format!("GET {url}: {e}"))
     }
 }
 
@@ -56,8 +96,8 @@ impl From<&ResolvedService> for SpotifyDevice {
             .strip_suffix(SPOTIFY_CONNECT_SERVICE)
             .map(|s| s.trim_end_matches('.'))
             .unwrap_or(fullname);
-        let mut addresses: Vec<String> =
-            svc.get_addresses().iter().map(|a| a.to_string()).collect();
+        let mut addresses: Vec<IpAddr> =
+            svc.get_addresses().iter().map(|a| a.to_ip_addr()).collect();
         addresses.sort();
         let txt = svc
             .get_properties()
@@ -164,16 +204,25 @@ fn cmd_find_console(timeout: Duration) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    let mut status = ExitCode::SUCCESS;
     for dev in &consoles {
         println!("{}", dev.instance);
         println!("  hostname = {}", dev.hostname);
-        println!("  address  = {}", dev.addresses.join(", "));
+        let addresses: Vec<String> = dev.addresses.iter().map(IpAddr::to_string).collect();
+        println!("  address  = {}", addresses.join(", "));
         println!("  port     = {}", dev.port);
         for (k, v) in &dev.txt {
             println!("  txt      = {k}={v}");
         }
+        match dev.get_info() {
+            Ok(body) => println!("  getInfo  = {body}"),
+            Err(e) => {
+                eprintln!("error: {}: {e}", dev.instance);
+                status = ExitCode::FAILURE;
+            }
+        }
     }
-    ExitCode::SUCCESS
+    status
 }
 
 fn main() -> ExitCode {
@@ -185,6 +234,77 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    fn device(addresses: Vec<IpAddr>, port: u16, cpath: Option<&str>) -> SpotifyDevice {
+        SpotifyDevice {
+            instance: "PS5".into(),
+            hostname: "PS5-123.local.".into(),
+            addresses,
+            port,
+            txt: cpath
+                .map(|c| vec![("CPath".to_string(), c.to_string())])
+                .unwrap_or_default(),
+        }
+    }
+
+    #[test]
+    fn url_ipv4() {
+        let dev = device(vec!["192.168.1.10".parse().unwrap()], 40000, Some("/zc/0"));
+        assert_eq!(
+            dev.zeroconf_url().unwrap(),
+            "http://192.168.1.10:40000/zc/0?action=getInfo"
+        );
+    }
+
+    #[test]
+    fn url_ipv6_and_relative_cpath() {
+        let dev = device(vec!["fd00::1".parse().unwrap()], 1234, Some("zc"));
+        assert_eq!(
+            dev.zeroconf_url().unwrap(),
+            "http://[fd00::1]:1234/zc?action=getInfo"
+        );
+    }
+
+    #[test]
+    fn url_missing_cpath() {
+        let dev = device(vec!["192.168.1.10".parse().unwrap()], 1, None);
+        assert!(dev.zeroconf_url().is_err());
+    }
+
+    #[test]
+    fn get_info_over_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request_line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            reader.read_line(&mut request_line).unwrap();
+            // Drain headers.
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let body = r#"{"status":101}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            request_line
+        });
+        let dev = device(vec!["127.0.0.1".parse().unwrap()], port, Some("/zc/0"));
+        assert_eq!(dev.get_info().unwrap(), r#"{"status":101}"#);
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .starts_with("GET /zc/0?action=getInfo HTTP/1.1")
+        );
+    }
 
     #[test]
     fn duration_parsing() {
