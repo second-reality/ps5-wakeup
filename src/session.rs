@@ -246,9 +246,12 @@ impl Consoles {
     /// Add an address typed by the user.
     fn add_manual(&mut self, text: &str) -> Result<(), String> {
         let text = text.trim();
-        let ip = text.parse().map_err(|_| {
+        let ip: Ipv4Addr = text.parse().map_err(|_| {
             format!("\"{text}\" is not a valid IPv4 address (example: 192.168.1.10)")
         })?;
+        if ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() {
+            return Err(format!("{ip} cannot be the address of a console"));
+        }
         self.manual.entry(ip).or_insert(false);
         Ok(())
     }
@@ -659,7 +662,16 @@ mod tests {
     #[test]
     fn manual_addresses() {
         let mut list = Consoles::default();
-        for text in ["", "PS5-A", "192.168.1", "192.168.1.300", "fe80::1"] {
+        for text in [
+            "",
+            "PS5-A",
+            "192.168.1",
+            "192.168.1.300",
+            "fe80::1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.251",
+        ] {
             assert!(list.add_manual(text).is_err(), "{text}");
         }
         assert!(list.manual.is_empty());
