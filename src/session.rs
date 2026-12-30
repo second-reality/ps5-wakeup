@@ -141,7 +141,7 @@ impl Row {
     }
 
     /// Whether a wake-up can be asked. Also without an answer to the last
-    /// search: it may only be missing for a moment, and a wake-up retries.
+    /// search: it may only be missing for a moment.
     pub fn can_wake(&self) -> bool {
         matches!(self.status(), Status::RestMode | Status::NoAnswer)
             && !matches!(self.wake, WakeState::Running(_))
