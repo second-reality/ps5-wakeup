@@ -149,7 +149,7 @@ struct App {
     /// Why the address typed could not be added.
     address_error: Option<String>,
     /// Whether to show the messages.
-    verbose: bool,
+    show_log: bool,
 }
 
 impl App {
@@ -159,11 +159,11 @@ impl App {
             session: Session::new(config::path(), move || ctx.request_repaint()),
             address: String::new(),
             address_error: None,
-            verbose: false,
+            show_log: false,
         }
     }
 
-    /// Show the field to add an address, and the verbose mode next to it.
+    /// Show the field to add an address, and the choice to show the log next to it.
     fn show_add_address(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let field = egui::TextEdit::singleline(&mut self.address)
@@ -183,7 +183,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.checkbox(&mut self.verbose, "Verbose");
+                ui.checkbox(&mut self.show_log, "Show log");
             });
         });
         for e in [self.address_error.as_deref(), self.session.config_error()]
@@ -207,7 +207,7 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 self.show_add_address(ui);
                 ui.add_space(4.0);
-                let messages_height = if self.verbose {
+                let messages_height = if self.show_log {
                     MIN_MESSAGES_HEIGHT
                 } else {
                     0.0
@@ -219,7 +219,7 @@ impl eframe::App for App {
                     .max_height(ui.available_height() - messages_height)
                     .show(ui, |ui| show_consoles(ui, self.session.consoles()))
                     .inner;
-                if self.verbose {
+                if self.show_log {
                     ui.add_space(4.0);
                     show_messages(ui, self.session.messages());
                 }

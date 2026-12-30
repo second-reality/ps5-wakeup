@@ -36,7 +36,7 @@ enum Event {
     Waking(String, &'static str),
     /// A wake-up ended, at this time.
     WakeEnded(String, Instant, Result<Console, WakeError>),
-    /// A message to show in verbose mode.
+    /// A message to show in the log.
     Log(String),
 }
 

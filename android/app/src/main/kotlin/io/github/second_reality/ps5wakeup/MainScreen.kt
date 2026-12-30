@@ -69,7 +69,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(state: State) {
-    var verbose by rememberSaveable { mutableStateOf(false) }
+    var showLog by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(title = { Text(stringResource(R.string.title)) })
@@ -78,7 +78,7 @@ fun MainScreen(state: State) {
         Column(Modifier.padding(padding).imePadding().fillMaxSize()) {
             AddAddress(state.configError, Modifier.padding(horizontal = 16.dp))
             // Its box is aligned with the address: it has a padding of 8 dp.
-            VerboseCheckbox(verbose, Modifier.padding(start = 8.dp)) { verbose = it }
+            ShowLogCheckbox(showLog, Modifier.padding(start = 8.dp)) { showLog = it }
             LazyColumn(
                 // Not higher than the list, so that the messages follow it.
                 modifier = Modifier.weight(1f, fill = false),
@@ -89,20 +89,20 @@ fun MainScreen(state: State) {
                 items(state.consoles, key = { "console ${it.key}" }) { ConsoleCard(it) }
                 items(state.addresses, key = { "address ${it.ip}" }) { AddressCard(it) }
             }
-            if (verbose) Messages(state.messages, Modifier.weight(1f))
+            if (showLog) Messages(state.messages, Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun VerboseCheckbox(checked: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
+private fun ShowLogCheckbox(checked: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.toggleable(checked, role = Role.Checkbox, onValueChange = onChange)
             .padding(end = 16.dp),
     ) {
         Checkbox(checked, onCheckedChange = null, Modifier.padding(8.dp))
-        Text("Verbose")
+        Text("Show log")
     }
 }
 
