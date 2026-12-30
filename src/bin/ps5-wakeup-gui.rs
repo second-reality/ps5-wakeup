@@ -30,6 +30,13 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 /// How long consoles have to answer a search.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Number of messages kept.
+const MAX_MESSAGES: usize = 500;
+/// Longest message kept, in characters: consoles may answer anything.
+const MAX_MESSAGE_LEN: usize = 2000;
+/// Height left for the messages when shown, however long the list of consoles is.
+const MIN_MESSAGES_HEIGHT: f32 = 100.0;
+
 const GREEN: Color32 = Color32::from_rgb(46, 160, 67);
 const ORANGE: Color32 = Color32::from_rgb(214, 126, 24);
 const RED: Color32 = Color32::from_rgb(218, 72, 72);
@@ -43,6 +50,8 @@ enum Event {
     Waking(String, &'static str),
     /// A wake-up ended.
     WakeEnded(String, Result<Console, WakeError>),
+    /// A message to show in verbose mode.
+    Log(String),
 }
 
 /// Result of a search.
@@ -173,6 +182,7 @@ impl Consoles {
                 self.update(key, console);
             }
             Event::WakeEnded(key, Err(e)) => self.set_wake(&key, WakeState::Failed(e)),
+            Event::Log(_) => {}
         }
     }
 
@@ -309,6 +319,70 @@ fn show_row(ui: &mut egui::Ui, key: &str, row: &Row, manual: bool) -> Option<Act
     action
 }
 
+/// Last messages logged, shown under the list of consoles in verbose mode.
+#[derive(Default)]
+struct Messages {
+    /// One message per line.
+    text: String,
+    count: usize,
+}
+
+impl Messages {
+    /// Add a message, and forget the oldest one if there are too many.
+    fn add(&mut self, message: &str) {
+        // Keep each message on a single line.
+        let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.text.extend(message.chars().take(MAX_MESSAGE_LEN));
+        self.text.push('\n');
+        self.count += 1;
+        if self.count > MAX_MESSAGES {
+            let end = self.text.find('\n').map_or(0, |end| end + 1);
+            self.text.drain(..end);
+            self.count -= 1;
+        }
+    }
+
+    /// Show them in a text box, which follows the last one and fills the rest
+    /// of the window.
+    fn show(&self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("messages")
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                // Read-only, but the text can be selected and copied.
+                let mut text = self.text.trim_end();
+                let text = egui::TextEdit::multiline(&mut text)
+                    .font(egui::TextStyle::Small)
+                    .desired_width(f32::INFINITY);
+                ui.add_sized(ui.available_size(), text);
+            });
+    }
+}
+
+/// Send the messages logged by this application to the window.
+struct Logger {
+    start: Instant,
+    notifier: Notifier,
+}
+
+impl log::Log for Logger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        // Not those of the crates it uses.
+        metadata.target().starts_with("ps5_wakeup")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            let time = self.start.elapsed().as_secs_f64();
+            let message = format!("{time:.1}s {}", record.args());
+            self.notifier.send(Event::Log(message));
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 struct App {
     consoles: Consoles,
     events: Receiver<Event>,
@@ -325,11 +399,23 @@ struct App {
     config: Option<PathBuf>,
     /// Why they could not be loaded or saved.
     config_error: Option<String>,
+    messages: Messages,
+    /// Whether to show the messages.
+    verbose: bool,
 }
 
 impl App {
     fn new(ctx: &egui::Context) -> Self {
         let (sender, events) = channel();
+        let logger = Logger {
+            start: Instant::now(),
+            notifier: Notifier::new(ctx, &sender),
+        };
+        // This only fails if there is already a logger.
+        if log::set_boxed_logger(Box::new(logger)).is_ok() {
+            log::set_max_level(log::LevelFilter::Debug);
+        }
+
         let mut consoles = Consoles::default();
         let mut config = config::path();
         let mut config_error = None;
@@ -370,6 +456,8 @@ impl App {
             address_error: None,
             config,
             config_error,
+            messages: Messages::default(),
+            verbose: false,
         }
     }
 
@@ -386,7 +474,7 @@ impl App {
         let _ = self.manual.send(addresses);
     }
 
-    /// Show the field to add an address.
+    /// Show the field to add an address, and the verbose mode next to it.
     fn show_add_address(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let field = egui::TextEdit::singleline(&mut self.address)
@@ -406,6 +494,9 @@ impl App {
                     Err(e) => self.address_error = Some(e),
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut self.verbose, "Verbose");
+            });
         });
         for e in [&self.address_error, &self.config_error]
             .into_iter()
@@ -434,6 +525,11 @@ impl App {
                 };
                 notifier.send(Event::Waking(key.clone(), step));
             });
+            match &result {
+                Ok(console) => log::debug!("{} is on", console.name()),
+                Err(WakeError::Forbidden) => log::debug!("Wake up from Spotify is not allowed"),
+                Err(WakeError::Failed(e)) => log::debug!("Wake up failed: {e}"),
+            }
             notifier.send(Event::WakeEnded(key, result));
         });
     }
@@ -442,7 +538,10 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(event) = self.events.try_recv() {
-            self.consoles.handle(event);
+            match event {
+                Event::Log(message) => self.messages.add(&message),
+                event => self.consoles.handle(event),
+            }
         }
     }
 
@@ -453,10 +552,23 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 self.show_add_address(ui);
                 ui.add_space(4.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
+                let messages_height = if self.verbose {
+                    MIN_MESSAGES_HEIGHT
+                } else {
+                    0.0
+                };
+                let action = egui::ScrollArea::vertical()
+                    .id_salt("consoles")
+                    // As high as the list, so that the messages follow it.
+                    .auto_shrink([false, true])
+                    .max_height(ui.available_height() - messages_height)
                     .show(ui, |ui| self.consoles.show(ui))
-                    .inner
+                    .inner;
+                if self.verbose {
+                    ui.add_space(4.0);
+                    self.messages.show(ui);
+                }
+                action
             })
             .inner;
         match action {
@@ -535,6 +647,20 @@ mod tests {
     fn icon_is_valid() {
         let icon = icon();
         assert_eq!((icon.width, icon.height), (256, 256));
+    }
+
+    #[test]
+    fn messages_are_limited() {
+        let mut messages = Messages::default();
+        messages.add("a\r\n  b\n");
+        assert_eq!(messages.text, "a b\n");
+        messages.add(&"é".repeat(MAX_MESSAGE_LEN + 1));
+        assert_eq!(messages.text.chars().count(), 4 + MAX_MESSAGE_LEN + 1);
+        for i in 0..MAX_MESSAGES {
+            messages.add(&i.to_string());
+        }
+        assert_eq!(messages.text.lines().count(), MAX_MESSAGES);
+        assert!(messages.text.starts_with("0\n1\n"));
     }
 
     #[test]
