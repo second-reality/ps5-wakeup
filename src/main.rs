@@ -227,6 +227,8 @@ fn availability(body: &str) -> Result<String, String> {
 struct Probe {
     /// PS5 consoles in rest mode.
     sleeping: Vec<SpotifyDevice>,
+    /// PS5 consoles not in rest mode.
+    awake: Vec<SpotifyDevice>,
     /// Whether querying at least one console failed.
     had_errors: bool,
 }
@@ -252,6 +254,7 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
 
     let mut probe = Probe {
         sleeping: Vec::new(),
+        awake: Vec::new(),
         had_errors: false,
     };
     for dev in consoles {
@@ -279,7 +282,8 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
                 probe.sleeping.push(dev);
             }
             Ok(a) => {
-                println!("  => console is not in rest mode (availability = \"{a}\"), discarded")
+                println!("  => console is not in rest mode (availability = \"{a}\"), discarded");
+                probe.awake.push(dev);
             }
             Err(e) => {
                 eprintln!("error: {}: {e}", dev.instance);
@@ -289,17 +293,20 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
     }
 
     if probe.sleeping.is_empty() {
-        return Err("no PS5 console in rest mode".to_string());
+        eprintln!("warning: no PS5 console in rest mode");
     }
     Ok(probe)
 }
 
 /// Pick the console to wake among those in rest mode: the one matching
-/// `name` if given, else the only one found.
+/// `name` if given, else the only one found. Return `None` if there is
+/// nothing to wake: the console is already `awake`, or none was asked for
+/// and none is in rest mode.
 fn select_console(
     sleeping: Vec<SpotifyDevice>,
+    awake: &[SpotifyDevice],
     name: Option<&str>,
-) -> Result<SpotifyDevice, String> {
+) -> Result<Option<SpotifyDevice>, String> {
     let list = |devs: &[SpotifyDevice]| {
         devs.iter()
             .map(|d| format!("\n  {}", d.describe()))
@@ -307,7 +314,7 @@ fn select_console(
     };
     match name {
         Some(name) => {
-            let all = list(&sleeping);
+            let all = list(&sleeping) + &list(awake);
             let mut matching: Vec<_> = sleeping.into_iter().filter(|d| d.matches(name)).collect();
             if matching.len() > 1 {
                 return Err(format!(
@@ -315,11 +322,13 @@ fn select_console(
                     list(&matching)
                 ));
             }
-            matching.pop().ok_or_else(|| {
-                format!("no console in rest mode matches \"{name}\", candidates:{all}")
-            })
+            match matching.pop() {
+                Some(console) => Ok(Some(console)),
+                None if awake.iter().any(|d| d.matches(name)) => Ok(None),
+                None => Err(format!("no console matches \"{name}\", candidates:{all}")),
+            }
         }
-        None if sleeping.len() == 1 => Ok(sleeping.into_iter().next().unwrap()),
+        None if sleeping.len() <= 1 => Ok(sleeping.into_iter().next()),
         None => Err(format!(
             "several consoles in rest mode, choose one with --console:{}",
             list(&sleeping)
@@ -424,7 +433,10 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
     let timeout = Duration::from_secs_f64(args.timeout);
     let wait = Duration::from_secs_f64(args.wait);
     let probe = find_sleeping_consoles(timeout, false)?;
-    let dev = select_console(probe.sleeping, args.console.as_deref())?;
+    let Some(dev) = select_console(probe.sleeping, &probe.awake, args.console.as_deref())? else {
+        // Nothing to wake up; find_sleeping_consoles() already told so.
+        return Ok(());
+    };
 
     println!("Waking up {}...", dev.describe());
     // The console may answer with an error status since we send no
@@ -611,12 +623,12 @@ mod tests {
         let a = device(vec!["192.168.1.10".parse().unwrap()], 1, Some("/zc"));
         let b = device(vec!["192.168.1.11".parse().unwrap()], 1, Some("/zc"));
         let consoles = vec![a, b];
-        let err = select_console(consoles.clone(), Some("PS5-123")).unwrap_err();
+        let err = select_console(consoles.clone(), &[], Some("PS5-123")).unwrap_err();
         assert!(
             err.contains("192.168.1.10") && err.contains("192.168.1.11"),
             "{err}"
         );
-        assert!(select_console(consoles, Some("192.168.1.11")).is_ok());
+        assert!(select_console(consoles, &[], Some("192.168.1.11")).is_ok());
     }
 
     #[test]
@@ -628,14 +640,27 @@ mod tests {
         b.addresses = vec!["192.168.1.11".parse().unwrap()];
 
         // A single console is picked without a name.
-        let only = select_console(vec![a.clone()], None).unwrap();
+        let only = select_console(vec![a.clone()], &[], None).unwrap().unwrap();
         assert_eq!(only.hostname, "PS5-A.local.");
         // Several consoles require a name.
-        let err = select_console(vec![a.clone(), b.clone()], None).unwrap_err();
+        let err = select_console(vec![a.clone(), b.clone()], &[], None).unwrap_err();
         assert!(err.contains("--console"), "{err}");
-        let picked = select_console(vec![a.clone(), b.clone()], Some("192.168.1.11")).unwrap();
+        let picked = select_console(vec![a.clone(), b.clone()], &[], Some("192.168.1.11"))
+            .unwrap()
+            .unwrap();
         assert_eq!(picked.hostname, "PS5-B.local.");
-        assert!(select_console(vec![a, b], Some("PS5-C")).is_err());
+        assert!(select_console(vec![a.clone(), b.clone()], &[], Some("PS5-C")).is_err());
+
+        // Nothing to wake: no console in rest mode, or the one asked for is
+        // already awake. An unknown name is an error in any case.
+        let awake = [b];
+        assert!(select_console(vec![], &awake, None).unwrap().is_none());
+        for sleeping in [vec![], vec![a]] {
+            let picked = select_console(sleeping.clone(), &awake, Some("192.168.1.11"));
+            assert!(picked.unwrap().is_none());
+            let err = select_console(sleeping, &awake, Some("PS5-C")).unwrap_err();
+            assert!(err.contains("PS5-B"), "{err}");
+        }
     }
 
     #[test]
