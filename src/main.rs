@@ -4,8 +4,9 @@
 //!    Protocol (see [`ddp`]): they answer `620 Server Standby`.
 //! 2. Ask each of those consoles for its Spotify Connect service, with an
 //!    mDNS query sent directly to it (see [`mdns`]).
-//! 3. To wake a console, send its Spotify Connect (ZeroConf) endpoint an
-//!    `addUser` request, as a Spotify client does when it selects the
+//! 3. To wake a console, check with a `getInfo` request to its Spotify
+//!    Connect (ZeroConf) endpoint that it allows it, then send an `addUser`
+//!    request, as a Spotify client does when it selects the
 //!    console, then poll the console with DDP until it is on.
 
 mod ddp;
@@ -38,6 +39,9 @@ const CLIENT_DEVICE_NAME: &str = "ps5-wakeup";
 const CLIENT_DEVICE_ID: &str = "7073352d77616b65757000000000000000000000";
 /// ZeroConf protocol version sent in `addUser`.
 const ZEROCONF_VERSION: &str = "2.7.1";
+/// Value of the getInfo `availability` field for a console which does not
+/// allow being woken up from Spotify.
+const AVAILABILITY_NOT_AUTHORIZED: &str = "NOT-AUTHORIZED";
 
 /// Like the standard `println!`, but ignore write errors instead of
 /// panicking: a closed output (e.g. `ps5-wakeup | head -1`) must not stop
@@ -152,6 +156,27 @@ impl SpotifyDevice {
             txt: service.txt,
         }
     }
+}
+
+/// Whether a getInfo answer tells that the console does not allow being
+/// woken up from Spotify. An answer that cannot be understood does not.
+fn wake_forbidden(info: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(info)
+        .is_ok_and(|info| info["availability"] == AVAILABILITY_NOT_AUTHORIZED)
+}
+
+/// Warn that `console` does not allow being woken up from Spotify, and tell
+/// how to enable it.
+fn warn_wake_forbidden(console: &ddp::Console) {
+    eprintln!(
+        "warning: {} does not allow wake up from Spotify ({AVAILABILITY_NOT_AUTHORIZED})",
+        describe(console)
+    );
+    eprintln!(
+        "To enable wakeup from Spotify, enable:\n\
+         Settings -> System -> Power Saving -> Features available in Rest mode -> \
+         Enable Turning On PS5 from Spotify"
+    );
 }
 
 /// Short human readable description of a console: name and address.
@@ -381,7 +406,12 @@ fn cmd_find_console(timeout: Duration) -> Result<(), String> {
             println!("  txt      = {k}={v}");
         }
         match dev.get_info() {
-            Ok(body) => println!("  getInfo  = {body}"),
+            Ok(body) => {
+                println!("  getInfo  = {body}");
+                if wake_forbidden(&body) {
+                    warn_wake_forbidden(&console);
+                }
+            }
             Err(e) => {
                 eprintln!("error: {}: {e}", console.name());
                 had_errors = true;
@@ -412,6 +442,16 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
     // than wait for a console that has no reason to wake.
     dev.endpoint_url()
         .map_err(|e| format!("cannot wake {}: {e}", describe(&console)))?;
+
+    match dev.get_info() {
+        Ok(body) if wake_forbidden(&body) => {
+            warn_wake_forbidden(&console);
+            return Err(format!("cannot wake {}", describe(&console)));
+        }
+        Ok(_) => {}
+        // Not enough to give up: addUser may still work.
+        Err(e) => eprintln!("warning: {e}"),
+    }
 
     println!("Waking up {}...", describe(&console));
     // The console may answer with an error status since we send no
@@ -549,6 +589,24 @@ mod tests {
     fn url_missing_cpath() {
         let dev = device(vec!["192.168.1.10".parse().unwrap()], 1, None);
         assert!(dev.endpoint_url().is_err());
+    }
+
+    #[test]
+    fn wake_forbidden_detection() {
+        assert!(wake_forbidden(
+            r#"{"status":101,"availability":"NOT-AUTHORIZED"}"#
+        ));
+        for info in [
+            r#"{"availability":"SLEEP"}"#,
+            r#"{"availability":""}"#,
+            r#"{"availability":1}"#,
+            r#"{"remoteName":"NOT-AUTHORIZED"}"#,
+            r#"["NOT-AUTHORIZED"]"#,
+            "not json",
+            "",
+        ] {
+            assert!(!wake_forbidden(info), "{info}");
+        }
     }
 
     #[test]
