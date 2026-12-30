@@ -40,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -203,7 +202,8 @@ private fun AddressCard(address: Address) {
 @Composable
 private fun Messages(messages: String, modifier: Modifier) {
     val scroll = rememberScrollState()
-    var end by remember { mutableIntStateOf(0) }
+    // Saved like the position, to compare them after a rotation.
+    var end by rememberSaveable { mutableIntStateOf(0) }
     // Follow the last message, unless the user scrolled up from the end.
     LaunchedEffect(scroll.maxValue) {
         // Not known before the text is first shown.
