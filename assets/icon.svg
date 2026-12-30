@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- White rabbit in front of a rain of green letters: PS5. -->
+  <clipPath id="tile"><rect width="256" height="256" rx="48"/></clipPath>
+  <g clip-path="url(#tile)">
+    <rect width="256" height="256" fill="#030a05"/>
+    <g fill="none" stroke="#00e050" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11 66V50h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.37"/>
+      <path d="M21 73a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.48"/>
+      <path d="M21 91h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M11 144V128h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M21 151a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M21 169h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M39 28V12h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.37"/>
+      <path d="M49 35a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.48"/>
+      <path d="M49 53h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M39 106V90h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M49 113a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M49 131h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M77 -1h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M67 52V36h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M77 59a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M77 77h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M105 5a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.72"/>
+      <path d="M105 23h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M123 26V10h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.48"/>
+      <path d="M133 33a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.72"/>
+      <path d="M133 51h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M161 -11a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.72"/>
+      <path d="M161 7h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M189 1a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.48"/>
+      <path d="M189 19h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M179 72V56h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M189 79a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M189 97h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M207 44V28h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.37"/>
+      <path d="M217 51a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.48"/>
+      <path d="M217 69h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M207 122V106h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M217 129a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M217 147h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+      <path d="M235 78V62h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.37"/>
+      <path d="M245 85a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.48"/>
+      <path d="M245 103h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.6"/>
+      <path d="M235 156V140h5a4.5 4.5 0 0 1 0 9h-5" opacity="0.72"/>
+      <path d="M245 163a5 4 0 0 0-5-2.5a4.6 4 0 0 0 0 8.5a4.6 4 0 0 1 0 8a5 4 0 0 1-5-2.5" opacity="0.83"/>
+      <path d="M245 181h-8.5l-.8 7q2-1.2 4.3-1.2a5.1 5.1 0 0 1 0 10.6q-3 0-5-2" opacity="0.95"/>
+    </g>
+    <g fill="#ffffff" stroke="#030a05" stroke-width="10" paint-order="stroke">
+      <ellipse cx="94" cy="80" rx="23" ry="64" transform="rotate(-11 94 80)"/>
+      <ellipse cx="162" cy="80" rx="23" ry="64" transform="rotate(11 162 80)"/>
+      <ellipse cx="128" cy="177" rx="67" ry="59"/>
+    </g>
+    <path d="M66 160a67 59 0 0 1 124 0z" fill="#ffffff"/>
+    <g fill="#b9d8c4">
+      <ellipse cx="94" cy="80" rx="9" ry="44" transform="rotate(-11 94 80)"/>
+      <ellipse cx="162" cy="80" rx="9" ry="44" transform="rotate(11 162 80)"/>
+    </g>
+    <g fill="#030a05">
+      <ellipse cx="102" cy="168" rx="10" ry="13"/>
+      <ellipse cx="154" cy="168" rx="10" ry="13"/>
+      <path d="M118 192h20l-10 11z" stroke="#030a05" stroke-width="4" stroke-linejoin="round"/>
+    </g>
+    <path d="M128 203v8m0 0q-8 10-17 4m17-4q8 10 17 4" fill="none" stroke="#030a05" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

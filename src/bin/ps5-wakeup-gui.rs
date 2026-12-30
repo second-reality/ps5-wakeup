@@ -20,6 +20,8 @@ use ps5_wakeup::wake::{DEFAULT_WAKE_WAIT, Progress, WakeError, wake};
 
 /// Title of the window, also shown at its top.
 const TITLE: &str = "PS5 Wake Up";
+/// Icon of the window, rendered from `icon.svg`.
+const ICON: &[u8] = include_bytes!("../../assets/icon.png");
 /// Delay between the start of two searches.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 /// How long consoles have to answer a search.
@@ -309,10 +311,15 @@ impl Notifier {
     }
 }
 
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON).expect("the icon is a valid PNG file")
+}
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("ps5-wakeup-gui")
+            .with_icon(icon())
             .with_inner_size([420.0, 320.0]),
         ..Default::default()
     };
@@ -335,6 +342,12 @@ mod tests {
 
     const REST: &str = "620 Server Standby";
     const ON: &str = "200 Ok";
+
+    #[test]
+    fn icon_is_valid() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+    }
 
     #[test]
     fn list_follows_searches() {
