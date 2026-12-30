@@ -26,6 +26,17 @@ The programs are in `target/release`.
 
 ## Usage
 
+### Graphical application
+
+```sh
+ps5-wakeup-gui
+```
+
+It lists the PS5 consoles found on the network with their status, refreshed
+every 5 seconds. Click on "Wake up" to wake up a console in rest mode.
+
+### Command line application
+
 Wake up the PS5, if there is only one in rest mode:
 
 ```sh
@@ -46,16 +57,7 @@ service:
 ps5-wakeup find-console
 ```
 
-### Graphical application
-
-```sh
-ps5-wakeup-gui
-```
-
-It lists the PS5 consoles found on the network with their status, refreshed
-every 5 seconds. Click on "Wake up" to wake up a console in rest mode.
-
-### Options
+#### Options
 
 | Option | Description | Default |
 |---|---|---|
