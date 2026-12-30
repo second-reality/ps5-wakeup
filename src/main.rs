@@ -61,6 +61,8 @@ macro_rules! eprintln {
 /// A Spotify Connect device found on the network.
 #[derive(Debug, Clone)]
 struct SpotifyDevice {
+    /// mDNS service instance name (e.g. `SpZc-268AAD`). An internal detail
+    /// not shown to users, only accepted by `--console`.
     instance: String,
     /// Hostname, without the trailing dot, e.g. `PS5-123.local`.
     hostname: String,
@@ -149,11 +151,11 @@ impl SpotifyDevice {
                 .is_ok_and(|ip| self.addresses.contains(&ip))
     }
 
-    /// Short human readable description: instance, hostname and address.
+    /// Short human readable description: hostname and address.
     fn describe(&self) -> String {
         match self.addresses.first() {
-            Some(ip) => format!("{} ({}, {ip})", self.instance, self.hostname),
-            None => format!("{} ({})", self.instance, self.hostname),
+            Some(ip) => format!("{} ({ip})", self.hostname),
+            None => self.hostname.clone(),
         }
     }
 }
@@ -262,8 +264,7 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
     };
     for dev in consoles {
         if verbose {
-            println!("{}", dev.instance);
-            println!("  hostname = {}", dev.hostname);
+            println!("{}", dev.hostname);
             let addresses: Vec<String> = dev.addresses.iter().map(IpAddr::to_string).collect();
             println!("  address  = {}", addresses.join(", "));
             println!("  port     = {}", dev.port);
@@ -289,7 +290,7 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
                 probe.awake.push(dev);
             }
             Err(e) => {
-                eprintln!("error: {}: {e}", dev.instance);
+                eprintln!("error: {}: {e}", dev.hostname);
                 probe.had_errors = true;
             }
         }
@@ -378,7 +379,7 @@ struct WakeArgs {
     /// How long to browse the network, in seconds.
     #[arg(short, long, default_value_t = DEFAULT_BROWSE_TIMEOUT.as_secs_f64(), value_parser = parse_timeout)]
     timeout: f64,
-    /// Console to wake: hostname, instance name or IP address.
+    /// Console to wake: hostname or IP address.
     /// Optional when a single console in rest mode is found.
     #[arg(short, long, value_name = "NAME|IP")]
     console: Option<String>,
