@@ -11,19 +11,19 @@ It doesn't need your Spotify or PlayStation credentials.
   > Settings -> System -> Power Saving -> Features available in Rest mode ->
   > Enable Turning On PS5 from Spotify
 
-## Installation
-
-From a copy of this repository:
+## Build
 
 ```sh
-cargo install --path .
+cargo build --release
 ```
 
-To also install the graphical application, `ps5-wakeup-gui`:
+To also build the graphical application, `ps5-wakeup-gui`:
 
 ```sh
-cargo install --path . --features gui
+cargo build --release --features gui
 ```
+
+The programs are in `target/release`.
 
 ## Usage
 
