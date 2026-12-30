@@ -95,3 +95,43 @@ jobs:
           path: ps5-wakeup-gui-${{ matrix.name }}.*
           archive: false
           if-no-files-found: error
+
+  android:
+    name: android-arm64
+    # Comes with the Android SDK and NDK.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-linux-android
+
+      # Signed with the key in the secrets of the repository, so that a version
+      # can be installed over another. Without it, as for pull requests of
+      # forks, this is a debug key, which is a new one each time.
+      - name: Build
+        working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PS5_WAKEUP_KEYSTORE_BASE64 }}
+          PS5_WAKEUP_KEYSTORE_PASSWORD: ${{ secrets.PS5_WAKEUP_KEYSTORE_PASSWORD }}
+          PS5_WAKEUP_KEY_ALIAS: ps5-wakeup
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export PS5_WAKEUP_KEYSTORE="$RUNNER_TEMP/ps5-wakeup.p12"
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$PS5_WAKEUP_KEYSTORE"
+          else
+            echo "::warning::No signing key: using a debug key"
+          fi
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../ps5-wakeup-android-arm64.apk
+
+      - name: Upload ps5-wakeup-android
+        uses: actions/upload-artifact@v7
+        with:
+          path: ps5-wakeup-android-arm64.apk
+          archive: false
+          if-no-files-found: error
