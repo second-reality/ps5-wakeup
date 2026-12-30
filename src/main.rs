@@ -237,7 +237,7 @@ struct Probe {
 /// raw getInfo answer); otherwise print one line per console.
 fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, String> {
     eprintln!(
-        "Browsing {SPOTIFY_CONNECT_SERVICE} for {:.1}s...",
+        "Looking for Spotify Connect devices ({}s)",
         timeout.as_secs_f64()
     );
     let consoles: Vec<SpotifyDevice> = discover_spotify_devices(timeout)
