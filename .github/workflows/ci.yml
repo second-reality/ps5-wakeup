@@ -35,6 +35,12 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --features ps5-wakeup/gui --locked -- -D warnings
 
+      - name: Check with the minimum version of Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          cargo "+$version" check --locked
+
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
