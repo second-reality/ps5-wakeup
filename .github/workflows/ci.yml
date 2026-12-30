@@ -1,0 +1,97 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Do not depend on the Visual C++ runtime, which may not be installed.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+  CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # Give the programs of the other systems when one fails.
+      fail-fast: false
+      matrix:
+        include:
+          # On Linux, run on any distribution with at least this version of
+          # glibc. A static program (musl) could not load the windowing and
+          # OpenGL libraries.
+          - name: linux-x64
+            os: ubuntu-26.04
+            target: x86_64-unknown-linux-gnu
+            glibc: "2.17"
+          - name: linux-arm64
+            os: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-gnu
+            glibc: "2.17"
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: rustup update stable --no-self-update
+
+      - name: Build
+        if: ${{ !matrix.glibc }}
+        run: cargo build --release --locked --features gui --target ${{ matrix.target }}
+
+      # Link with zig, which can target any version of glibc.
+      - name: Build for an old glibc
+        if: matrix.glibc
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          source "$RUNNER_TEMP/zig/bin/activate"
+          pip install ziglang==0.17.1 cargo-zigbuild==0.25.1
+          cargo zigbuild --release --locked --features gui --target ${{ matrix.target }}.${{ matrix.glibc }}
+
+      - name: Test
+        run: cargo test --release --locked --features gui --target ${{ matrix.target }}
+
+      # A tar archive keeps the programs executable, unlike the zip archives
+      # made by GitHub.
+      - name: Archive programs
+        run: |
+          cd target/${{ matrix.target }}/release
+          for program in ps5-wakeup ps5-wakeup-gui; do
+            archive=../../../$program-${{ matrix.name }}
+            if [ "$RUNNER_OS" = Windows ]; then
+              7z a "$archive.zip" "$program.exe"
+            else
+              tar czf "$archive.tar.gz" "$program"
+            fi
+          done
+
+      # Already archives: upload them as they are, which is only possible one
+      # by one. Artifacts are named after them.
+      - name: Upload ps5-wakeup
+        uses: actions/upload-artifact@v7
+        with:
+          path: ps5-wakeup-${{ matrix.name }}.*
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload ps5-wakeup-gui
+        uses: actions/upload-artifact@v7
+        with:
+          path: ps5-wakeup-gui-${{ matrix.name }}.*
+          archive: false
+          if-no-files-found: error
