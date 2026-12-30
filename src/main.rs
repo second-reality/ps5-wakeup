@@ -143,6 +143,21 @@ fn discover_spotify_devices(timeout: Duration) -> mdns_sd::Result<Vec<SpotifyDev
     Ok(devices.into_values().collect())
 }
 
+/// Value of the getInfo `availability` field for a console in rest mode.
+const AVAILABILITY_SLEEP: &str = "SLEEP";
+
+/// Extract the `availability` field of a getInfo JSON answer.
+/// A console in rest mode reports [`AVAILABILITY_SLEEP`].
+fn availability(body: &str) -> Result<String, String> {
+    let info: serde_json::Value =
+        serde_json::from_str(body).map_err(|e| format!("invalid getInfo answer: {e}"))?;
+    match info.get("availability") {
+        Some(serde_json::Value::String(a)) => Ok(a.clone()),
+        Some(other) => Err(format!("invalid availability field: {other}")),
+        None => Err("getInfo answer has no availability field".to_string()),
+    }
+}
+
 /// Wake up a PS5 in rest mode through Spotify Connect.
 #[derive(Parser)]
 #[command(version, about)]
@@ -205,6 +220,7 @@ fn cmd_find_console(timeout: Duration) -> ExitCode {
     }
 
     let mut status = ExitCode::SUCCESS;
+    let mut sleeping: Vec<&SpotifyDevice> = Vec::new();
     for dev in &consoles {
         println!("{}", dev.instance);
         println!("  hostname = {}", dev.hostname);
@@ -214,13 +230,28 @@ fn cmd_find_console(timeout: Duration) -> ExitCode {
         for (k, v) in &dev.txt {
             println!("  txt      = {k}={v}");
         }
-        match dev.get_info() {
-            Ok(body) => println!("  getInfo  = {body}"),
+        let result = dev.get_info().and_then(|body| {
+            println!("  getInfo  = {body}");
+            availability(&body)
+        });
+        match result {
+            Ok(a) if a == AVAILABILITY_SLEEP => {
+                println!("  => console is in rest mode");
+                sleeping.push(dev);
+            }
+            Ok(a) => {
+                println!("  => console is not in rest mode (availability = \"{a}\"), discarded")
+            }
             Err(e) => {
                 eprintln!("error: {}: {e}", dev.instance);
                 status = ExitCode::FAILURE;
             }
         }
+    }
+
+    if sleeping.is_empty() {
+        eprintln!("No PS5 console in rest mode.");
+        return ExitCode::FAILURE;
     }
     status
 }
@@ -271,6 +302,18 @@ mod tests {
     fn url_missing_cpath() {
         let dev = device(vec!["192.168.1.10".parse().unwrap()], 1, None);
         assert!(dev.zeroconf_url().is_err());
+    }
+
+    #[test]
+    fn availability_field() {
+        assert_eq!(
+            availability(r#"{"availability":"SLEEP"}"#).unwrap(),
+            AVAILABILITY_SLEEP
+        );
+        assert_eq!(availability(r#"{"availability":""}"#).unwrap(), "");
+        assert!(availability(r#"{"availability":1}"#).is_err());
+        assert!(availability(r#"{"status":101}"#).is_err());
+        assert!(availability("not json").is_err());
     }
 
     #[test]
