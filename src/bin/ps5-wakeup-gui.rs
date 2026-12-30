@@ -18,6 +18,8 @@ use ps5_wakeup::ddp::{self, Console};
 use ps5_wakeup::spotify::ENABLE_WAKE_HELP;
 use ps5_wakeup::wake::{DEFAULT_WAKE_WAIT, Progress, WakeError, wake};
 
+/// Title of the window, also shown at its top.
+const TITLE: &str = "PS5 Wake Up";
 /// Delay between the start of two searches.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 /// How long consoles have to answer a search.
@@ -270,6 +272,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let clicked = egui::CentralPanel::default()
             .show(ui, |ui| {
+                ui.vertical_centered(|ui| ui.heading(TITLE));
+                ui.add_space(8.0);
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| self.consoles.show(ui))
@@ -313,7 +317,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "PS5 wake up",
+        TITLE,
         options,
         Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
     )
