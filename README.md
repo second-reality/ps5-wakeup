@@ -36,11 +36,6 @@ cd android
 ./gradlew assembleRelease
 ```
 
-The application is `android/app/build/outputs/apk/release/app-release.apk`, for
-Android 8 or later on 64-bit ARM. It is signed with the debug key of your
-computer, unless `PS5_WAKEUP_KEYSTORE` (file), `PS5_WAKEUP_KEYSTORE_PASSWORD` and
-`PS5_WAKEUP_KEY_ALIAS` give another one.
-
 ## Usage
 
 ### Graphical application
