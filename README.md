@@ -1,6 +1,6 @@
 # ps5-wakeup
 
-Wake up a PS5 without Remote Play, using Spotify Connect.
+Wake up a PS5 without Remote Play, using Spotify Connect.\
 It doesn't need your Spotify or PlayStation credentials.
 
 ## Requirements
