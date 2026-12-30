@@ -44,12 +44,12 @@ const RED: Color32 = Color32::from_rgb(218, 72, 72);
 /// What background threads tell the window. Consoles are designated by
 /// their [`key`].
 enum Event {
-    /// A search ended.
-    Found(SearchResult),
+    /// A search, started at this time, ended.
+    Found(Instant, SearchResult),
     /// A wake-up goes on.
     Waking(String, &'static str),
-    /// A wake-up ended.
-    WakeEnded(String, Result<Console, WakeError>),
+    /// A wake-up ended, at this time.
+    WakeEnded(String, Instant, Result<Console, WakeError>),
     /// A message to show in verbose mode.
     Log(String),
 }
@@ -115,6 +115,8 @@ struct Row {
     /// Whether it answered the last search.
     answering: bool,
     wake: WakeState,
+    /// When the last successful wake-up ended.
+    woken: Option<Instant>,
 }
 
 impl Row {
@@ -158,10 +160,13 @@ struct Consoles {
 impl Consoles {
     fn handle(&mut self, event: Event) {
         match event {
-            Event::Found(result) => {
+            Event::Found(start, result) => {
                 self.searched = true;
                 self.error = result.error;
-                for row in self.rows.values_mut() {
+                // A search going on when a console woke up may have found it
+                // still in rest mode: keep the state known since.
+                let outdated = |row: &Row| row.woken.is_some_and(|woken| start < woken);
+                for row in self.rows.values_mut().filter(|row| !outdated(row)) {
                     row.answering = false;
                 }
                 let mut consoles = result.consoles;
@@ -173,15 +178,21 @@ impl Consoles {
                     }
                 }
                 for console in consoles.into_iter().filter(Console::is_ps5) {
-                    self.update(key(&console), console);
+                    let key = key(&console);
+                    if !self.rows.get(&key).is_some_and(outdated) {
+                        self.update(key, console);
+                    }
                 }
             }
             Event::Waking(key, step) => self.set_wake(&key, WakeState::Running(step)),
-            Event::WakeEnded(key, Ok(console)) => {
-                self.set_wake(&key, WakeState::Idle);
+            Event::WakeEnded(key, time, Ok(console)) => {
+                if let Some(row) = self.rows.get_mut(&key) {
+                    row.wake = WakeState::Idle;
+                    row.woken = Some(time);
+                }
                 self.update(key, console);
             }
-            Event::WakeEnded(key, Err(e)) => self.set_wake(&key, WakeState::Failed(e)),
+            Event::WakeEnded(key, _, Err(e)) => self.set_wake(&key, WakeState::Failed(e)),
             Event::Log(_) => {}
         }
     }
@@ -192,6 +203,7 @@ impl Consoles {
             console: console.clone(),
             answering: true,
             wake: WakeState::Idle,
+            woken: None,
         });
         // A past failure does not matter anymore once the console is on.
         if console.is_on() && matches!(row.wake, WakeState::Failed(_)) {
@@ -437,7 +449,7 @@ impl App {
         std::thread::spawn(move || {
             loop {
                 let start = Instant::now();
-                notifier.send(Event::Found(search(&addresses)));
+                notifier.send(Event::Found(start, search(&addresses)));
                 let pause = REFRESH_INTERVAL.saturating_sub(start.elapsed());
                 match new_addresses.recv_timeout(pause) {
                     Ok(new) => addresses = new,
@@ -530,7 +542,7 @@ impl App {
                 Err(WakeError::Forbidden) => log::debug!("Wake up from Spotify is not allowed"),
                 Err(WakeError::Failed(e)) => log::debug!("Wake up failed: {e}"),
             }
-            notifier.send(Event::WakeEnded(key, result));
+            notifier.send(Event::WakeEnded(key, Instant::now(), result));
         });
     }
 }
@@ -634,10 +646,13 @@ mod tests {
     }
 
     fn found(consoles: Vec<Console>) -> Event {
-        Event::Found(SearchResult {
-            consoles,
-            ..Default::default()
-        })
+        Event::Found(
+            Instant::now(),
+            SearchResult {
+                consoles,
+                ..Default::default()
+            },
+        )
     }
 
     const REST: &str = "620 Server Standby";
@@ -681,10 +696,13 @@ mod tests {
         assert_eq!(list.rows["A"].console.ip.to_string(), "192.168.1.20");
         assert_eq!(list.rows["B"].status().0, "No answer");
 
-        list.handle(Event::Found(SearchResult {
-            error: Some("no network".to_string()),
-            ..Default::default()
-        }));
+        list.handle(Event::Found(
+            Instant::now(),
+            SearchResult {
+                error: Some("no network".to_string()),
+                ..Default::default()
+            },
+        ));
         assert!(!list.rows["A"].can_wake());
         assert!(list.error.is_some());
         list.handle(found(vec![]));
@@ -714,11 +732,14 @@ mod tests {
         assert!(!list.manual[&ip]);
         let a = || console("A", "192.168.1.10", REST);
         let search = |consoles, answer| {
-            Event::Found(SearchResult {
-                consoles,
-                error: None,
-                manual: vec![(ip, answer)],
-            })
+            Event::Found(
+                Instant::now(),
+                SearchResult {
+                    consoles,
+                    error: None,
+                    manual: vec![(ip, answer)],
+                },
+            )
         };
         list.handle(search(vec![], None));
         assert!(list.manual[&ip] && list.rows.is_empty());
@@ -741,6 +762,32 @@ mod tests {
     }
 
     #[test]
+    fn search_during_wake_up() {
+        let mut list = Consoles::default();
+        let result = |status| SearchResult {
+            consoles: vec![console("A", "192.168.1.10", status)],
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let woken = start + Duration::from_secs(1);
+        let later = start + Duration::from_secs(2);
+        list.handle(Event::Found(start, result(REST)));
+        let on = console("A", "192.168.1.10", ON);
+        list.handle(Event::WakeEnded("A".to_string(), woken, Ok(on)));
+
+        // Started before the end of the wake-up: outdated.
+        for outdated in [result(REST), SearchResult::default()] {
+            list.handle(Event::Found(start, outdated));
+            assert_eq!(list.rows["A"].status().0, "On");
+        }
+        // The next ones are not.
+        list.handle(Event::Found(later, result(REST)));
+        assert_eq!(list.rows["A"].status().0, "Rest mode");
+        list.handle(Event::Found(later, SearchResult::default()));
+        assert_eq!(list.rows["A"].status().0, "No answer");
+    }
+
+    #[test]
     fn wake_up_states() {
         let mut list = Consoles::default();
         let rest = || console("A", "192.168.1.10", REST);
@@ -755,13 +802,17 @@ mod tests {
         assert!(!list.rows["A"].can_wake());
 
         // Shown as on at once, without waiting for the next search.
-        list.handle(Event::WakeEnded("A".to_string(), Ok(on())));
+        list.handle(Event::WakeEnded("A".to_string(), Instant::now(), Ok(on())));
         assert_eq!(list.rows["A"].status().0, "On");
         assert_eq!(list.rows["A"].wake, WakeState::Idle);
 
         // A failure can be retried, and is forgotten once the console is on.
         list.handle(found(vec![rest()]));
-        list.handle(Event::WakeEnded("A".to_string(), Err(WakeError::Forbidden)));
+        list.handle(Event::WakeEnded(
+            "A".to_string(),
+            Instant::now(),
+            Err(WakeError::Forbidden),
+        ));
         list.handle(found(vec![rest()]));
         assert_eq!(list.rows["A"].wake, WakeState::Failed(WakeError::Forbidden));
         assert!(list.rows["A"].can_wake());
