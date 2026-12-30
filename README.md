@@ -69,15 +69,7 @@ The programs are in `target/release`.
 
 ### Android application
 
-It needs a JDK (17 or later) and the
-[Android SDK](https://developer.android.com/studio), with its NDK. Set
-`ANDROID_HOME` to the folder of the SDK, then:
-
-```sh
-rustup target add aarch64-linux-android
-cd android
-./gradlew assembleRelease
-```
+See [android/README.md](android/README.md).
 
 ## Troubleshooting
 
