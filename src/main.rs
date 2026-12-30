@@ -63,7 +63,7 @@ fn matches(console: &ddp::Console, name: &str) -> bool {
     name.eq_ignore_ascii_case(console.name())
         || name.parse::<IpAddr>() == Ok(IpAddr::V4(console.ip))
         || console
-            .field("host-id")
+            .host_id()
             .is_some_and(|id| name.eq_ignore_ascii_case(id))
 }
 

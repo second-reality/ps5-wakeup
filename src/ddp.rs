@@ -60,6 +60,20 @@ impl Console {
         self.field("host-name").unwrap_or("unnamed console")
     }
 
+    /// Identifier of the console, which does not change with its address.
+    pub fn host_id(&self) -> Option<&str> {
+        self.field("host-id")
+    }
+
+    /// Whether `other` may be the same console: not if both have a host id,
+    /// and these differ.
+    pub fn may_be(&self, other: &Self) -> bool {
+        match (self.host_id(), other.host_id()) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+
     pub fn is_ps5(&self) -> bool {
         self.field("host-type") == Some("PS5")
     }
@@ -300,6 +314,18 @@ mod tests {
         let failed: Vec<_> = found.errors.iter().map(|(ip, _)| *ip).collect();
         assert_eq!(failed, [local(2), local(3)]);
         assert!(merge(vec![error(2), error(3)]).is_err());
+    }
+
+    #[test]
+    fn same_console() {
+        let console = |id: &str| {
+            let answer = format!("HTTP/1.1 200 Ok\n{id}\nhost-type:PS5\n");
+            parse_answer(Ipv4Addr::LOCALHOST, answer.as_bytes()).unwrap()
+        };
+        let a = console("host-id:A");
+        assert!(a.may_be(&console("host-id:A")));
+        assert!(a.may_be(&console("")));
+        assert!(!a.may_be(&console("host-id:B")));
     }
 
     #[test]

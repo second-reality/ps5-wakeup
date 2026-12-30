@@ -1,5 +1,6 @@
 //! Wake up a console through Spotify Connect.
 
+use std::io;
 use std::time::{Duration, Instant};
 
 use crate::ddp::{self, Console};
@@ -82,6 +83,13 @@ fn wake_device(
     wait_awake(console, deadline, wait).map_err(WakeError::Failed)
 }
 
+/// Ask `console` for its state. Ignore the answer of another console, which
+/// got its address meanwhile.
+fn query_state(console: &Console) -> io::Result<Option<Console>> {
+    let answer = ddp::query(console.ip, WAKE_POLL_INTERVAL)?;
+    Ok(answer.filter(|answer| answer.may_be(console)))
+}
+
 /// Send the wake-up request to `console`, again for at most `retry` while it
 /// fails. Return the state of the console if it is already on.
 ///
@@ -105,7 +113,7 @@ fn send_request(
             Err(e) => e,
         };
         // The request may have been received even without an answer.
-        if let Ok(Some(console)) = ddp::query(console.ip, WAKE_POLL_INTERVAL)
+        if let Ok(Some(console)) = query_state(console)
             && console.is_on()
         {
             return Some(console);
@@ -124,7 +132,7 @@ fn send_request(
 /// Missing answers are tolerated: the console may not answer while it wakes.
 fn wait_awake(console: &Console, deadline: Instant, wait: Duration) -> Result<Console, String> {
     loop {
-        let last = match ddp::query(console.ip, WAKE_POLL_INTERVAL) {
+        let last = match query_state(console) {
             Ok(Some(c)) if c.is_on() => return Ok(c),
             Ok(Some(c)) => format!("{} {}", c.status, c.status_text),
             Ok(None) => "no answer".to_string(),

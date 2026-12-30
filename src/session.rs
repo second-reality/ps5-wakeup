@@ -157,7 +157,7 @@ impl Row {
 /// Identify a console: its host id, as its address may change.
 fn key(console: &Console) -> String {
     console
-        .field("host-id")
+        .host_id()
         .map_or_else(|| console.ip.to_string(), str::to_string)
 }
 
@@ -214,8 +214,15 @@ impl Consoles {
         }
     }
 
-    /// Record the state of a console which just answered.
+    /// Record the state of a console which just answered. Forget the other
+    /// ones which had its address: waking them up would wake this one.
     fn update(&mut self, key: String, console: Console) {
+        self.rows.retain(|other, row| {
+            *other == key
+                || row.console.ip != console.ip
+                // Its result would be lost. Forgotten after the next search.
+                || matches!(row.wake, WakeState::Running(_))
+        });
         let row = self.rows.entry(key).or_insert_with(|| Row {
             console: console.clone(),
             answering: true,
@@ -619,6 +626,25 @@ mod tests {
         assert!(list.error.is_some());
         list.handle(found(vec![]));
         assert!(list.error.is_none());
+    }
+
+    #[test]
+    fn address_given_to_another_console() {
+        let mut list = Consoles::default();
+        let a = || console("A", "192.168.1.10", REST);
+        let b = || console("B", "192.168.1.10", REST);
+        list.handle(found(vec![a()]));
+        list.handle(found(vec![b()]));
+        assert!(list.rows.keys().eq(["B"]));
+
+        // A console being woken up is kept until the end.
+        list.handle(Event::Waking("B".to_string(), "step"));
+        list.handle(found(vec![a()]));
+        assert!(list.rows.keys().eq(["A", "B"]));
+        let failed = Err(WakeError::Failed(String::new()));
+        list.handle(Event::WakeEnded("B".to_string(), Instant::now(), failed));
+        list.handle(found(vec![a()]));
+        assert!(list.rows.keys().eq(["A"]));
     }
 
     #[test]
