@@ -38,7 +38,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -201,8 +203,14 @@ private fun AddressCard(address: Address) {
 @Composable
 private fun Messages(messages: String, modifier: Modifier) {
     val scroll = rememberScrollState()
-    // Follow the last message.
-    LaunchedEffect(messages, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    var end by remember { mutableIntStateOf(0) }
+    // Follow the last message, unless the user scrolled up from the end.
+    LaunchedEffect(scroll.maxValue) {
+        // Not known before the text is first shown.
+        if (scroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+        if (scroll.value >= minOf(end, scroll.maxValue)) scroll.scrollTo(scroll.maxValue)
+        end = scroll.maxValue
+    }
     SelectionContainer(modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp)) {
         Text(
             messages,
