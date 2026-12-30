@@ -78,8 +78,9 @@ answers, which come from UDP port 9302 of the console. Try with its IP address
 given in [Requirements](#requirements).
 
 **`no Spotify Connect service found`**: the console was found, but did not
-answer the query about Spotify Connect. It is sent to UDP port 5353 of the
-console.
+answer the query about Spotify Connect, sent to its UDP port 5353. A wake up
+asks again for 30 seconds, as a console which just entered rest mode may not
+answer yet.
 
 **`console did not wake up within 60s`**: the request was made, but the console
 did not report being on. Try a longer `--wait`.

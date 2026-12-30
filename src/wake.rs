@@ -1,5 +1,6 @@
 //! Wake up a console through Spotify Connect.
 
+use std::io;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
@@ -10,10 +11,11 @@ use crate::spotify::{SpotifyDevice, wake_forbidden};
 pub const DEFAULT_WAKE_WAIT: Duration = Duration::from_secs(60);
 /// Delay between two DDP polls while waiting for the console to wake.
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// How long to send the wake-up request again when it fails: a console which
-/// just entered rest mode does not answer it yet.
+/// How long to ask for the Spotify Connect service, then to send the wake-up
+/// request, again when it fails: a console which just entered rest mode does
+/// not answer yet.
 const RETRY_TIME: Duration = Duration::from_secs(30);
-/// Delay before sending it again.
+/// Delay before trying again.
 const RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Step of a wake-up, reported while it goes on.
@@ -23,7 +25,7 @@ pub enum Progress {
     Warning(String),
     /// The wake-up request is about to be sent.
     Sending,
-    /// The wake-up request failed, and is about to be sent again.
+    /// The console did not answer, and is about to be asked again.
     Retrying(String),
     /// The console answered the wake-up request.
     Answer(String),
@@ -47,9 +49,8 @@ pub fn wake(
     wait: Duration,
     mut report: impl FnMut(Progress),
 ) -> Result<Console, WakeError> {
-    let dev = SpotifyDevice::find(console.ip)
-        .map_err(|e| WakeError::Failed(format!("mDNS query failed: {e}")))?
-        .ok_or_else(|| WakeError::Failed("no Spotify Connect service found".to_string()))?;
+    let find = || SpotifyDevice::find(console.ip);
+    let dev = find_device(find, RETRY_TIME, &mut report).map_err(WakeError::Failed)?;
 
     // Without a valid endpoint no request can be sent: fail now rather
     // than wait for a console that has no reason to wake.
@@ -69,6 +70,28 @@ pub fn wake(
 
     report(Progress::Waiting);
     wait_awake(console, wait).map_err(WakeError::Failed)
+}
+
+/// Get the Spotify Connect device with `find`, again for at most `retry`
+/// while there is none.
+fn find_device(
+    find: impl Fn() -> io::Result<Option<SpotifyDevice>>,
+    retry: Duration,
+    report: &mut impl FnMut(Progress),
+) -> Result<SpotifyDevice, String> {
+    let deadline = Instant::now() + retry;
+    loop {
+        let error = match find() {
+            Ok(Some(dev)) => return Ok(dev),
+            Ok(None) => "no Spotify Connect service found".to_string(),
+            Err(e) => format!("mDNS query failed: {e}"),
+        };
+        if Instant::now() + RETRY_INTERVAL >= deadline {
+            return Err(error);
+        }
+        report(Progress::Retrying(error));
+        std::thread::sleep(RETRY_INTERVAL);
+    }
 }
 
 /// Send the wake-up request to the console at `ip`, again for at most `retry`
@@ -172,6 +195,38 @@ mod tests {
         let console = send_request(&dev, ip, retry, &mut |progress| reported.push(progress));
         assert!(console.is_none());
         reported
+    }
+
+    /// Look for a device missing the first `failures` times, and return the
+    /// result with the number of retries reported.
+    fn find_after(failures: usize, retry: Duration) -> (Result<SpotifyDevice, String>, usize) {
+        let calls = std::cell::Cell::new(0);
+        let find = || {
+            calls.set(calls.get() + 1);
+            Ok((calls.get() > failures).then(|| SpotifyDevice {
+                hostname: "PS5.local".to_string(),
+                addresses: vec![Ipv4Addr::LOCALHOST.into()],
+                port: 1,
+                txt: vec![],
+            }))
+        };
+        let mut retries = 0;
+        let result = find_device(find, retry, &mut |progress| {
+            assert!(matches!(progress, Progress::Retrying(_)));
+            retries += 1;
+        });
+        (result, retries)
+    }
+
+    #[test]
+    fn missing_device_is_searched_again() {
+        let (result, retries) = find_after(1, Duration::from_secs(20));
+        assert!(result.is_ok());
+        assert_eq!(retries, 1);
+
+        let (result, retries) = find_after(usize::MAX, Duration::ZERO);
+        assert!(result.is_err());
+        assert_eq!(retries, 0);
     }
 
     #[test]
