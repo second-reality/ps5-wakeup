@@ -148,6 +148,12 @@ impl SpotifyDevice {
                 .is_ok_and(|ip| self.addresses.contains(&ip))
     }
 
+    /// Hostname without the trailing dot of the fully qualified name,
+    /// e.g. `PS5-123.local`.
+    fn host(&self) -> &str {
+        self.hostname.trim_end_matches('.')
+    }
+
     /// Short human readable description: instance, hostname and address.
     fn describe(&self) -> String {
         match self.addresses.first() {
@@ -278,11 +284,11 @@ fn find_sleeping_consoles(timeout: Duration, verbose: bool) -> Result<Probe, Str
         });
         match result {
             Ok(a) if a == AVAILABILITY_SLEEP => {
-                println!("  => console is in rest mode");
+                println!("  {} is in rest mode", dev.host());
                 probe.sleeping.push(dev);
             }
-            Ok(a) => {
-                println!("  => console is not in rest mode (availability = \"{a}\"), discarded");
+            Ok(_) => {
+                println!("  {} is not in rest mode, discarded", dev.host());
                 probe.awake.push(dev);
             }
             Err(e) => {
@@ -338,11 +344,11 @@ fn select_console(
 
 /// Poll `getInfo` until the console leaves rest mode or `wait` expires.
 /// Errors are tolerated: the console may not answer while it wakes up.
-fn wait_awake(dev: &SpotifyDevice, wait: Duration) -> Result<String, String> {
+fn wait_awake(dev: &SpotifyDevice, wait: Duration) -> Result<(), String> {
     let deadline = Instant::now() + wait;
     loop {
         let last = match dev.get_info().and_then(|body| availability(&body)) {
-            Ok(a) if a != AVAILABILITY_SLEEP => return Ok(a),
+            Ok(a) if a != AVAILABILITY_SLEEP => return Ok(()),
             Ok(a) => format!("availability = \"{a}\""),
             Err(e) => e,
         };
@@ -451,8 +457,8 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
         "Waiting up to {:.0}s for the console to leave rest mode...",
         wait.as_secs_f64()
     );
-    let a = wait_awake(&dev, wait)?;
-    println!("  => console is awake (availability = \"{a}\")");
+    wait_awake(&dev, wait)?;
+    println!("  {} is awake", dev.host());
     Ok(())
 }
 
