@@ -336,6 +336,8 @@ mod tests {
         assert_eq!(c.name(), " [31mPS5");
     }
 
+    // Windows sends to port 0 without any error.
+    #[cfg(not(windows))]
     #[test]
     fn send_error_is_reported() {
         // Port 0 is not a valid destination.

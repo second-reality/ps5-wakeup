@@ -305,8 +305,8 @@ mod tests {
 
     #[test]
     fn send_error_is_reported() {
-        // Port 0 is not a valid destination.
-        let dest = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        // Every system refuses to broadcast from a socket not allowed to.
+        let dest = SocketAddr::from((Ipv4Addr::BROADCAST, MDNS_PORT));
         assert!(query_at(dest, SERVICE, Duration::from_millis(50)).is_err());
     }
 
