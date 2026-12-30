@@ -6,7 +6,7 @@
 //!    mDNS query sent directly to it (see [`mdns`]).
 //! 3. To wake a console, send its Spotify Connect (ZeroConf) endpoint an
 //!    `addUser` request, as a Spotify client does when it selects the
-//!    console, then poll `getInfo` until the console leaves rest mode.
+//!    console, then poll the console with DDP until it is on.
 
 mod ddp;
 mod mdns;
@@ -25,12 +25,10 @@ const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(2);
 const SPOTIFY_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout for the whole HTTP request to a console.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
-/// Value of the getInfo `availability` field for a console in rest mode.
-const AVAILABILITY_SLEEP: &str = "SLEEP";
 
 /// How long to wait for a console to leave rest mode after `addUser`.
 const DEFAULT_WAKE_WAIT: Duration = Duration::from_secs(30);
-/// Delay between two `getInfo` polls while waiting for the console to wake.
+/// Delay between two DDP polls while waiting for the console to wake.
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Name and identifier this tool presents itself with in `addUser`.
@@ -156,18 +154,6 @@ impl SpotifyDevice {
     }
 }
 
-/// Extract the `availability` field of a getInfo JSON answer.
-/// A console in rest mode reports [`AVAILABILITY_SLEEP`].
-fn availability(body: &str) -> Result<String, String> {
-    let info: serde_json::Value =
-        serde_json::from_str(body).map_err(|e| format!("invalid getInfo answer: {e}"))?;
-    match info.get("availability") {
-        Some(serde_json::Value::String(a)) => Ok(a.clone()),
-        Some(other) => Err(format!("invalid availability field: {other}")),
-        None => Err("getInfo answer has no availability field".to_string()),
-    }
-}
-
 /// Short human readable description of a console: name and address.
 fn describe(console: &ddp::Console) -> String {
     format!("{} ({})", console.name(), console.ip)
@@ -285,23 +271,27 @@ fn select_console(
     }
 }
 
-/// Poll `getInfo` until the console leaves rest mode or `wait` expires.
-/// Errors are tolerated: the console may not answer while it wakes up.
-fn wait_awake(dev: &SpotifyDevice, wait: Duration) -> Result<(), String> {
+/// Poll the console with DDP until it is on or `wait` expires.
+/// Missing answers are tolerated: the console may not answer while it wakes.
+fn wait_awake(console: &ddp::Console, wait: Duration) -> Result<(), String> {
     let deadline = Instant::now() + wait;
     loop {
-        let last = match dev.get_info().and_then(|body| availability(&body)) {
-            Ok(a) if a != AVAILABILITY_SLEEP => return Ok(()),
-            Ok(a) => format!("availability = \"{a}\""),
-            Err(e) => e,
+        let last = match ddp::query(console.ip, WAKE_POLL_INTERVAL) {
+            Ok(Some(c)) if c.is_on() => return Ok(()),
+            Ok(Some(c)) => format!("{} {}", c.status, c.status_text),
+            Ok(None) => "no answer".to_string(),
+            Err(e) => e.to_string(),
         };
-        if Instant::now() + WAKE_POLL_INTERVAL > deadline {
+        if Instant::now() >= deadline {
             return Err(format!(
                 "console did not wake up within {:.0}s (last state: {last})",
                 wait.as_secs_f64()
             ));
         }
-        std::thread::sleep(WAKE_POLL_INTERVAL);
+        // query() returns early when the console answers: pace the polls.
+        std::thread::sleep(
+            WAKE_POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
 }
 
@@ -437,7 +427,7 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
         "Waiting up to {:.0}s for the console to leave rest mode...",
         wait.as_secs_f64()
     );
-    wait_awake(&dev, wait)?;
+    wait_awake(&console, wait)?;
     println!("{} is awake", console.name());
     Ok(())
 }
@@ -559,18 +549,6 @@ mod tests {
     fn url_missing_cpath() {
         let dev = device(vec!["192.168.1.10".parse().unwrap()], 1, None);
         assert!(dev.endpoint_url().is_err());
-    }
-
-    #[test]
-    fn availability_field() {
-        assert_eq!(
-            availability(r#"{"availability":"SLEEP"}"#).unwrap(),
-            AVAILABILITY_SLEEP
-        );
-        assert_eq!(availability(r#"{"availability":""}"#).unwrap(), "");
-        assert!(availability(r#"{"availability":1}"#).is_err());
-        assert!(availability(r#"{"status":101}"#).is_err());
-        assert!(availability("not json").is_err());
     }
 
     #[test]

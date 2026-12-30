@@ -29,6 +29,8 @@ const RESEND_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Status code of a console in rest mode.
 const STATUS_STANDBY: u16 = 620;
+/// Status code of a console turned on.
+const STATUS_ON: u16 = 200;
 
 /// A console answering DDP requests.
 #[derive(Debug, Clone)]
@@ -36,6 +38,8 @@ pub struct Console {
     pub ip: Ipv4Addr,
     /// Status code, e.g. 620.
     pub status: u16,
+    /// Status reason, e.g. "Server Standby".
+    pub status_text: String,
     /// Header fields, in the order of the answer.
     pub fields: Vec<(String, String)>,
 }
@@ -61,6 +65,10 @@ impl Console {
     pub fn in_standby(&self) -> bool {
         self.status == STATUS_STANDBY
     }
+
+    pub fn is_on(&self) -> bool {
+        self.status == STATUS_ON
+    }
 }
 
 /// Parse a DDP answer received from `ip`.
@@ -68,7 +76,7 @@ pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     let text = std::str::from_utf8(data).ok()?;
     let mut lines = text.lines();
     let status_line = lines.next()?.strip_prefix("HTTP/1.1 ")?;
-    let code = status_line.split(' ').next()?;
+    let (code, reason) = status_line.split_once(' ').unwrap_or((status_line, ""));
     let fields = lines
         .filter_map(|l| l.split_once(':'))
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
@@ -76,6 +84,7 @@ pub fn parse_answer(ip: Ipv4Addr, data: &[u8]) -> Option<Console> {
     Some(Console {
         ip,
         status: code.trim().parse().ok()?,
+        status_text: reason.trim().to_string(),
         fields,
     })
 }
@@ -90,8 +99,15 @@ pub fn search_all(timeout: Duration) -> io::Result<Vec<Console>> {
     )
 }
 
+/// Ask the console at `ip` for its state, waiting at most `timeout`.
+pub fn query(ip: Ipv4Addr, timeout: Duration) -> io::Result<Option<Console>> {
+    let found = search(SocketAddrV4::new(ip, PS5_PORT), timeout, true)?;
+    Ok(found.into_iter().next())
+}
+
 /// Send `SRCH` requests to `dest` until `timeout`, or until the first
-/// answer if `first_only`, and collect the answers (one per console).
+/// answer of `dest` itself if `first_only`, and collect the answers (one
+/// per console).
 fn search(dest: SocketAddrV4, timeout: Duration, first_only: bool) -> io::Result<Vec<Console>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     socket.set_broadcast(true)?;
@@ -118,6 +134,8 @@ fn search(dest: SocketAddrV4, timeout: Duration, first_only: bool) -> io::Result
         let wait = deadline.min(next_send) - now;
         socket.set_read_timeout(Some(wait.max(Duration::from_millis(1))))?;
         match socket.recv_from(&mut buf) {
+            // Not from the console we asked.
+            Ok((_, from)) if first_only && from.ip() != *dest.ip() => {}
             Ok((n, SocketAddr::V4(from))) => {
                 if let Some(console) = parse_answer(*from.ip(), &buf[..n]) {
                     found.insert(*from.ip(), console);
@@ -152,7 +170,8 @@ mod tests {
     fn parse_standby() {
         let c = parse_answer(Ipv4Addr::new(192, 168, 1, 136), STANDBY.as_bytes()).unwrap();
         assert_eq!(c.status, 620);
-        assert!(c.in_standby() && c.is_ps5());
+        assert_eq!(c.status_text, "Server Standby");
+        assert!(c.in_standby() && !c.is_on() && c.is_ps5());
         assert_eq!(c.name(), "PS5-017");
         assert_eq!(c.field("HOST-ID"), Some("904748268AAD"));
     }
@@ -164,7 +183,7 @@ mod tests {
             b"HTTP/1.1 200 Ok\r\nhost-type:PS5\r\nhost-name:PS5-017\r\n",
         )
         .unwrap();
-        assert!(!c.in_standby());
+        assert!(c.is_on() && !c.in_standby());
         assert_eq!(c.name(), "PS5-017");
     }
 
@@ -204,5 +223,31 @@ mod tests {
         assert!(request.contains("device-discovery-protocol-version:00030010"));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name(), "PS5-017");
+    }
+
+    /// Only Linux accepts any 127.0.0.0/8 address without configuration.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn query_ignores_other_hosts() {
+        let responder = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let other = UdpSocket::bind((Ipv4Addr::new(127, 0, 0, 2), 0)).unwrap();
+        let port = responder.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (_, from) = responder.recv_from(&mut buf).unwrap();
+            other
+                .send_to(b"HTTP/1.1 200 Ok\nhost-type:PS5\n", from)
+                .unwrap();
+            responder.send_to(STANDBY.as_bytes(), from).unwrap();
+        });
+        let found = search(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+            Duration::from_secs(2),
+            true,
+        )
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].in_standby());
     }
 }
