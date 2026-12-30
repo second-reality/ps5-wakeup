@@ -28,7 +28,7 @@ const SPOTIFY_QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long to wait for a console to leave rest mode after `addUser`.
-const DEFAULT_WAKE_WAIT: Duration = Duration::from_secs(30);
+const DEFAULT_WAKE_WAIT: Duration = Duration::from_secs(60);
 /// Delay between two DDP polls while waiting for the console to wake.
 const WAKE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
