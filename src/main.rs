@@ -207,7 +207,8 @@ struct WakeArgs {
     /// With an IP address, the console is queried directly, without a search.
     #[arg(short, long, value_name = "NAME|IP")]
     console: Option<String>,
-    /// How long to wait for the console to leave rest mode, in seconds.
+    /// How long to wait for the console to leave rest mode once the wake-up
+    /// request is sent, in seconds.
     #[arg(short, long, default_value_t = DEFAULT_WAKE_WAIT.as_secs_f64(), value_parser = parse_secs)]
     wait: f64,
 }
@@ -309,7 +310,7 @@ fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
         Progress::Sending => println!("Waking up {}...", describe(&console)),
         Progress::Answer(body) => println!("  addUser  = {body}"),
         Progress::Waiting => println!(
-            "Waiting up to {:.0}s for the console to leave rest mode...",
+            "Waiting up to {}s for the console to leave rest mode...",
             wait.as_secs_f64()
         ),
     });

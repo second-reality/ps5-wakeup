@@ -24,6 +24,9 @@ const ZEROCONF_VERSION: &str = "2.7.1";
 /// Value of the getInfo `availability` field for a console which does not
 /// allow being woken up from Spotify.
 pub const AVAILABILITY_NOT_AUTHORIZED: &str = "NOT-AUTHORIZED";
+/// Value of the getInfo `availability` field for a console in rest mode, which
+/// can be woken up.
+const AVAILABILITY_SLEEP: &str = "SLEEP";
 /// How to allow a console to be woken up from Spotify.
 pub const ENABLE_WAKE_HELP: &str = "To allow wake-up from Spotify, enable:\n\
     Settings -> System -> Power Saving -> Features available in Rest mode -> \
@@ -152,8 +155,18 @@ impl SpotifyDevice {
 /// Whether a getInfo answer tells that the console does not allow being
 /// woken up from Spotify. An answer that cannot be understood does not.
 pub fn wake_forbidden(info: &str) -> bool {
+    has_availability(info, AVAILABILITY_NOT_AUTHORIZED)
+}
+
+/// Whether a getInfo answer tells that the console is in rest mode, and can be
+/// woken up. An answer that cannot be understood does not.
+pub fn is_sleeping(info: &str) -> bool {
+    has_availability(info, AVAILABILITY_SLEEP)
+}
+
+fn has_availability(info: &str, availability: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(info)
-        .is_ok_and(|info| info["availability"] == AVAILABILITY_NOT_AUTHORIZED)
+        .is_ok_and(|info| info["availability"] == availability)
 }
 
 #[cfg(test)]
@@ -272,6 +285,19 @@ mod tests {
             "",
         ] {
             assert!(!wake_forbidden(info), "{info}");
+        }
+    }
+
+    #[test]
+    fn sleep_detection() {
+        assert!(is_sleeping(r#"{"status":101,"availability":"SLEEP"}"#));
+        for info in [
+            r#"{"availability":"NOT-AUTHORIZED"}"#,
+            r#"{"availability":""}"#,
+            r#"{"remoteName":"SLEEP"}"#,
+            "not json",
+        ] {
+            assert!(!is_sleeping(info), "{info}");
         }
     }
 

@@ -49,7 +49,7 @@ ps5-wakeup find-console
 |---|---|---|
 | `-c`, `--console <NAME\|IP>` | Console to wake up | the only one in rest mode |
 | `-t`, `--timeout <SECONDS>` | How long to look for consoles | 2 |
-| `-w`, `--wait <SECONDS>` | How long to wait for the console to wake up | 60 |
+| `-w`, `--wait <SECONDS>` | How long to wait for the console to wake up, once the request is sent | 60 |
 
 `find-console` only accepts `--timeout`.
 
@@ -82,9 +82,8 @@ answers, which come from UDP port 9302 of the console. Try using its IP address
 setting given in [Requirements](#requirements).
 
 **`no Spotify Connect service found`**: the console was found, but did not
-answer the query about Spotify Connect, sent to its UDP port 5353. `ps5-wakeup`
-keeps retrying for 30 seconds, as a console which just entered rest mode may not
-answer yet.
+answer the query about Spotify Connect, sent to its UDP port 5353. A console
+which just entered rest mode may not answer yet: try again a bit later.
 
 **`console did not wake up within 60s`**: the request was sent, but the console
 did not report being on. Try a longer `--wait`.
@@ -98,7 +97,8 @@ did not report being on. Try a longer `--wait`.
 3. Check with a `getInfo` HTTP request, sent to the port and path found at step
    2, that it allows wake-up from Spotify.
 4. Send an `addUser` HTTP request with empty credentials. This is what wakes up
-   the console, even though it rejects the login.
+   the console, even though it rejects the login. If it fails, it is sent again
+   for up to 30 seconds, only if `getInfo` told that the console is sleeping.
 5. Ask the console for its state until it is on.
 
 See the
