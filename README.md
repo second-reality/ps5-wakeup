@@ -7,7 +7,6 @@ It doesn't need your Spotify or PlayStation credentials.
 
 - A PS5 in rest mode (not turned off).
 - Wake up from Spotify enabled on the PS5:
-
   > Settings -> System -> Power Saving -> Features available in Rest mode ->
   > Enable Turning On PS5 from Spotify
 
