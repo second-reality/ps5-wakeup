@@ -1,7 +1,8 @@
 //! ps5-wakeup: wake up a PS5 in rest mode through Spotify Connect.
 //!
 //! 1. Find PS5 consoles in rest mode with the PlayStation Device Discovery
-//!    Protocol (see [`ddp`]): they answer `620 Server Standby`.
+//!    Protocol (see [`ddp`]): they answer `620 Server Standby`. A console
+//!    given by its IP address is asked directly, without a search.
 //! 2. Ask each of those consoles for its Spotify Connect service, with an
 //!    mDNS query sent directly to it (see [`mdns`]).
 //! 3. To wake a console, check with a `getInfo` request to its Spotify
@@ -12,7 +13,7 @@
 mod ddp;
 mod mdns;
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -214,7 +215,22 @@ fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
     if consoles.is_empty() {
         return Err("no PS5 console found on the network".to_string());
     }
+    Ok(sort_consoles(consoles))
+}
 
+/// Ask the console at `ip` for its state, without searching the network.
+fn probe_console(ip: Ipv4Addr, timeout: Duration) -> Result<Probe, String> {
+    eprintln!("Asking the console at {ip} for its state");
+    match ddp::query(ip, timeout) {
+        Ok(Some(console)) if console.is_ps5() => Ok(sort_consoles(vec![console])),
+        Ok(Some(console)) => Err(format!("{} is not a PS5 console", describe(&console))),
+        Ok(None) => Err(format!("no PS5 console answers at {ip}")),
+        Err(e) => Err(format!("cannot ask the console at {ip}: {e}")),
+    }
+}
+
+/// Tell which consoles are in rest mode.
+fn sort_consoles(consoles: Vec<ddp::Console>) -> Probe {
     let mut probe = Probe {
         sleeping: Vec::new(),
         awake: Vec::new(),
@@ -232,7 +248,7 @@ fn find_sleeping_consoles(timeout: Duration) -> Result<Probe, String> {
     if probe.sleeping.is_empty() {
         eprintln!("warning: no PS5 console in rest mode");
     }
-    Ok(probe)
+    probe
 }
 
 /// Find the Spotify Connect device of each console. Consoles without one
@@ -341,6 +357,7 @@ struct WakeArgs {
     timeout: f64,
     /// Console to wake: name (e.g. PS5-017) or IP address.
     /// Optional when a single console in rest mode is found.
+    /// With an IP address, the console is asked directly: no search.
     #[arg(short, long, value_name = "NAME|IP")]
     console: Option<String>,
     /// How long to wait for the console to leave rest mode, in seconds.
@@ -427,10 +444,15 @@ fn cmd_find_console(timeout: Duration) -> Result<(), String> {
 fn cmd_wake_console(args: &WakeArgs) -> Result<(), String> {
     let timeout = Duration::from_secs_f64(args.timeout);
     let wait = Duration::from_secs_f64(args.wait);
-    let probe = find_sleeping_consoles(timeout)?;
+    // No need to search for a console whose address is known.
+    let ip = args.console.as_ref().and_then(|name| name.parse().ok());
+    let probe = match ip {
+        Some(ip) => probe_console(ip, timeout)?,
+        None => find_sleeping_consoles(timeout)?,
+    };
     let Some(console) = select_console(probe.sleeping, &probe.awake, args.console.as_deref())?
     else {
-        // Nothing to wake up; find_sleeping_consoles() already told so.
+        // Nothing to wake up; sort_consoles() already told so.
         return Ok(());
     };
     let (devices, _) = find_spotify_devices(vec![console]);
@@ -670,6 +692,14 @@ mod tests {
             "HTTP/1.1 620 Server Standby\nhost-id:9047482{name}\nhost-type:PS5\nhost-name:{name}\n"
         );
         ddp::parse_answer(ip.parse().unwrap(), answer.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn probe_console_without_answer() {
+        // TEST-NET-1 (RFC 5737): nothing answers there.
+        let ip = "192.0.2.1".parse().unwrap();
+        let err = probe_console(ip, Duration::from_millis(50)).err().unwrap();
+        assert!(err.contains("192.0.2.1"), "{err}");
     }
 
     #[test]
