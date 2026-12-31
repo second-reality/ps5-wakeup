@@ -23,7 +23,7 @@ android {
         // from the user.
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
         // Libraries of dependencies come for more processors than ours.
         ndk { abiFilters += wantedAbis.get() }
     }
