@@ -26,6 +26,8 @@ ps5-wakeup-gui
 It lists the PS5 consoles found on the network with their status, refreshed
 every 5 seconds. Click on "Wake up" to wake up a console in rest mode.
 
+<img src="assets/screenshot.png" width="420" alt="Window of ps5-wakeup-gui, listing a console turned on and another one in rest mode">
+
 ### Command line application
 
 Wake up the PS5, if there is only one in rest mode:
