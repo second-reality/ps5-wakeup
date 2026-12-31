@@ -10,6 +10,11 @@ It doesn't need your Spotify or PlayStation credentials.
   > Settings -> System -> Power Saving -> Features available in Rest mode ->
   > Enable Turning On PS5 from Spotify
 
+## Download
+
+Programs for Linux, macOS, Windows and Android are in the
+[releases](https://github.com/second-reality/ps5-wakeup/releases).
+
 ## Usage
 
 ### Graphical application

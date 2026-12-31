@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [master]
+    # Each tag is released, see the job below.
+    tags: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -164,3 +166,31 @@ jobs:
           path: ps5-wakeup-android-arm64.apk
           archive: false
           if-no-files-found: error
+
+  release:
+    name: release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, build, android]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Keep the zip archives as they are: by default, they are extracted, and
+      # the programs of Windows x64 and arm64 have the same names.
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+          skip-decompress: true
+
+      # The release is only published once all the files are uploaded.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l artifacts
+          gh release create --verify-tag --title "$TAG" --generate-notes -- "$TAG" artifacts/*
